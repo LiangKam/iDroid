@@ -88,7 +88,12 @@ jobs:
           fi
 
       - name: APK
+        shell: bash
         run: |
+          # Fork 可能没有版本标签，用提交号标识本次测试包。
+          if ! git describe --tags --match 'v[0-9]*' HEAD >/dev/null 2>&1; then
+            export VERSION_NAME="0.0-dev-$(git rev-parse --short HEAD)"
+          fi
           scripts/build-apk.sh | tee build/apk.log
           # Every part is in it: build-apk.sh only warns about a missing one.
           if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
