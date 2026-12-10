@@ -1,0 +1,49 @@
+name: PR 24 Android repack
+on:
+  push:
+    branches: [pr24-android-repack]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48513435518
+          name: iDroid-0cad8d8
+          path: previous
+      - name: Rebuild the Android Java and resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd previous && sha256sum -c *.sha256)
+          echo "610356b4a29eb5f3fc828ccacd27362e715a876f8ea63ea63e6e7ccffcb940bf  previous/iDroid-0cad8d8.apk" | sha256sum -c
+          git diff --exit-code 0cad8d8 HEAD -- . ':!app/AndroidManifest.xml' ':!app/src/dev/idroid/panel/LogProvider.java' ':!.github/workflows/pr24-android.yml'
+          sdk="$ANDROID_HOME/platforms/android-36/android.jar"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          mkdir -p work/{classes,dex,gen} out
+          "$bt/aapt2" compile --dir app/res -o work/res.zip
+          "$bt/aapt2" link --debug-mode -o work/base.apk -I "$sdk" --manifest app/AndroidManifest.xml --java work/gen --version-code "$(git rev-list --count 1e153ae)" --version-name 0.0-dev-1e153ae work/res.zip
+          find app/src work/gen -name '*.java' > work/sources
+          javac --release 8 -Xlint:-options -cp "$sdk" -d work/classes @work/sources
+          jar cf work/classes.jar -C work/classes .
+          "$bt/d8" --lib "$sdk" --min-api 26 --output work/dex work/classes.jar
+          (cd work && unzip -q ../previous/iDroid-0cad8d8.apk 'assets/*' 'lib/*' && zip -q -r base.apk assets lib)
+          (cd work/dex && zip -q -j ../base.apk classes.dex)
+          "$bt/zipalign" -f 4 work/base.apk work/aligned.apk
+          keytool -genkeypair -keystore work/debug.keystore -storepass android -keypass android -alias debug -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=iDroid debug"
+          "$bt/apksigner" sign --ks work/debug.keystore --ks-pass pass:android --key-pass pass:android --out out/iDroid-1e153ae.apk work/aligned.apk
+          "$bt/apksigner" verify out/iDroid-1e153ae.apk
+          (cd out && sha256sum *.apk > iDroid-1e153ae.apk.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iDroid-1e153ae
+          path: |
+            out/*.apk
+            out/*.sha256
