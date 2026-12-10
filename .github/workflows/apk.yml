@@ -10,7 +10,7 @@ name: APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, tablet-cloud]
     tags: ['v*']
     paths-ignore: ['site/**', '**/*.md', '.github/workflows/site.yml', '.github/workflows/issues.yml', '.github/ISSUE_TEMPLATE/**']
   pull_request:
