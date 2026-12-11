@@ -18,7 +18,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
-        android:label="iDroid"
+        android:label="@string/nav_app"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:extractNativeLibs="true"
@@ -43,7 +43,7 @@
             android:exported="false"
             android:label="@string/settings_title"
             android:theme="@android:style/Theme.Material.NoActionBar"
-            android:taskAffinity="dev.idroid.panel.settings"
+            android:taskAffinity="dev.idroid.quicknav.settings"
             android:screenOrientation="portrait" />
         <activity
             android:name=".SetupActivity"

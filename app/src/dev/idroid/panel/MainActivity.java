@@ -34,6 +34,7 @@ public final class MainActivity extends Activity {
     private volatile long guestAt;   // when iOS's last came
     private PanelView panel;
     private QuickButton quickButton;
+    private GlassNavigation navigation;
     private HomeReady homeReady;
     private boolean watch;
     private Thread bootWatch;  // the boot's end, if this app process started it (watchBoot)
@@ -82,12 +83,8 @@ public final class MainActivity extends Activity {
         else {
             android.widget.FrameLayout root = new android.widget.FrameLayout(this);
             root.addView(panel);
-            quickButton = new QuickButton(root, anchor -> {
-                android.widget.PopupMenu menu = new android.widget.PopupMenu(this, anchor);
-                menu.getMenu().add(R.string.quick_home).setOnMenuItemClickListener(item -> { panel.quickSwipe(true); return true; });
-                menu.getMenu().add(R.string.quick_back).setOnMenuItemClickListener(item -> { panel.quickSwipe(false); return true; });
-                menu.show();
-            });
+            navigation = new GlassNavigation(this, root, panel);
+            quickButton = new QuickButton(root, anchor -> navigation.open(anchor, false));
             setContentView(root);
         }
         if (Build.VERSION.SDK_INT >= 30) installImmersiveInsetsListener();
@@ -259,6 +256,7 @@ public final class MainActivity extends Activity {
     protected void onPause() {
         View decor = getWindow().peekDecorView();
         if (decor != null) decor.removeCallbacks(reapplyImmersive);
+        if (navigation != null) navigation.close();
         if (quickButton != null) quickButton.setActive(false);
         super.onPause();
     }

@@ -1,0 +1,9 @@
+<resources>
+    <string name="nav_app">iDroid 导航测试</string>
+    <string name="nav_wifi">无线网络设置</string>
+    <string name="nav_location">定位设置</string>
+    <string name="nav_switch">切换系统</string>
+    <string name="nav_volume">媒体音量</string>
+    <string name="nav_restart">按住重启 iOS</string>
+    <string name="nav_unavailable">此快捷操作不可用</string>
+</resources>
