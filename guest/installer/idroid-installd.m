@@ -198,8 +198,8 @@ static void showSettings(char command) {
   void *fw=dlopen("/System/Library/PrivateFrameworks/FrontBoardServices.framework/FrontBoardServices",RTLD_LAZY);
   FBSOpenApplicationService *service=[NSClassFromString(@"FBSOpenApplicationService") serviceWithDefaultShellEndpoint];
   if(fw && [service respondsToSelector:@selector(openApplication:withOptions:completion:)]){
-    NSString *__unsafe_unretained *key=dlsym(fw,"FBSOpenApplicationOptionKeyPayloadURL");
-    NSString *__unsafe_unretained *unlock=dlsym(fw,"FBSOpenApplicationOptionKeyUnlockDevice");
+    NSString *__unsafe_unretained *key=(NSString *__unsafe_unretained *)dlsym(fw,"FBSOpenApplicationOptionKeyPayloadURL");
+    NSString *__unsafe_unretained *unlock=(NSString *__unsafe_unretained *)dlsym(fw,"FBSOpenApplicationOptionKeyUnlockDevice");
     id opts=[NSClassFromString(@"FBSOpenApplicationOptions") optionsWithDictionary:@{
       (key && *key ? *key : @"__PayloadURL"):url,
       (unlock && *unlock ? *unlock : @"__UnlockDevice"):@YES}];
