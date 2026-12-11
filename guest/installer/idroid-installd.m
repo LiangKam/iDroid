@@ -189,7 +189,16 @@ static void showSettings(char command) {
     Boolean (*isEnabled)(void)=ax?dlsym(ax,"_AXSAssistiveTouchEnabled"):NULL;
     void (*enable)(Boolean)=ax?dlsym(ax,"_AXSAssistiveTouchSetEnabled"):NULL;
     if(enable && isEnabled) {
-      if(!isEnabled()) enable(true);
+      // The bridge runs as root. Apply the preference to the mobile session as well.
+      CFStringRef domain=CFSTR("com.apple.Accessibility"), user=CFSTR("mobile");
+      for (NSString *key in @[@"AssistiveTouchEnabled", @"AssistiveTouchUIEnabled"])
+        CFPreferencesSetValue((__bridge CFStringRef)key,kCFBooleanTrue,domain,user,kCFPreferencesAnyHost);
+      CFPreferencesSynchronize(domain,user,kCFPreferencesAnyHost);
+      enable(true);
+      void (*enableUI)(Boolean)=dlsym(ax,"_AXSAssistiveTouchSetUIEnabled");
+      if(enableUI) enableUI(true);
+      CFStringRef *changed=(CFStringRef*)dlsym(ax,"kAXSAssistiveTouchEnabledNotification");
+      if(changed && *changed) CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),*changed,NULL,NULL,true);
       navResult(isEnabled()?@"AssistiveTouch enabled":@"AssistiveTouch enable requested");
       return;
     }
