@@ -103,7 +103,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     void sampleFrames() {
         synchronized (lock) {
-            if (stats != null && stats == Kernel.stats && !Kernel.ended())
+            if (stats != null && stats == Kernel.stats && !stats.ended())
                 stats.sample(android.os.SystemClock.elapsedRealtime(), DisplayLink.frames() + linkFrames - linkBaseline);
         }
     }
@@ -671,8 +671,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         synchronized (lock) {
             long now = SystemClock.uptimeMillis();
             boolean wasUp = up(now);
+            if (isReady && stats != null) stats.home(android.os.SystemClock.elapsedRealtime());
             if (isReady && !ready) {
-                if (stats != null) stats.home(android.os.SystemClock.elapsedRealtime());
                 readyAt = now;
                 framesAtReady = framesSeen = DisplayLink.frames() + linkFrames;
                 firstFrameAt = 0;

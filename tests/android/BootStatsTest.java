@@ -5,6 +5,10 @@ package dev.idroid.panel;
 public class BootStatsTest {
     public static void main(String[] args) {
         BootStats b = new BootStats(100, 500);
+        if (b.ended()) throw new AssertionError();
+        BootStats failure = new BootStats(100, 0);
+        failure.failed = true;
+        if (!failure.ended() || b.ended()) throw new AssertionError();
         b.sample(1100, 500);
         if (b.first != -1 || b.fps != 0) throw new AssertionError();
         b.connection(1200);

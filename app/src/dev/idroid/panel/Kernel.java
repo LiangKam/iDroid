@@ -27,7 +27,7 @@ final class Kernel {
      */
     static volatile int panelPort = PanelLink.PORT;
     static volatile BootStats stats;
-    private static volatile Process process;  // the first ikernel process (launchd), if this app process started it
+    private static Process process;  // the first ikernel process (launchd), if this app process started it
     private static volatile int generation;  // one more for each boot, to tell a watcher its boot is gone
     private static final Object bootLock = new Object();  // a boot beginning and a watcher reporting do not cross
 
@@ -101,7 +101,8 @@ final class Kernel {
                     .start();
             synchronized (boot) {
                 boot.launched = android.os.SystemClock.elapsedRealtime();
-                boot.gpu = !gpu.isEmpty();
+                boot.child = process;
+                boot.gpu = cmd.contains("--gpu");
             }
             panelPort = port;
             savePort(c, port);

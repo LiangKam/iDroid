@@ -8,6 +8,11 @@ final class BootStats {
     long launched = -1, connected = -1, ready = -1, first = -1, last = -1;
     long sampled = -1, fps = -1;
     boolean failed, gpu;
+    Process child;
+
+    synchronized boolean ended() {
+        return failed || (child != null && !child.isAlive());
+    }
     private long frames, since;
 
     BootStats(long now, long baseline) {

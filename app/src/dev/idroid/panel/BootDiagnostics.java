@@ -10,7 +10,20 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 
 final class BootDiagnostics {
-    static void show(Activity a) {
+    private Runnable refresh;
+    private android.view.View anchor;
+
+    void pause() {
+        if (anchor != null) anchor.removeCallbacks(refresh);
+    }
+
+    void resume() {
+        pause();
+        if (refresh != null) refresh.run();
+    }
+
+    void show(Activity a) {
+        pause();
         AlertDialog dialog = new AlertDialog.Builder(a).setTitle(R.string.diag_title)
                 .setMessage("").setPositiveButton(android.R.string.ok, null).show();
         android.view.View view = dialog.getWindow().getDecorView();
@@ -21,7 +34,15 @@ final class BootDiagnostics {
                 view.postDelayed(this, 1000);
             }
         };
-        dialog.setOnDismissListener(d -> view.removeCallbacks(tick));
+        dialog.setOnDismissListener(d -> {
+            view.removeCallbacks(tick);
+            if (refresh == tick) {
+                refresh = null;
+                anchor = null;
+            }
+        });
+        anchor = view;
+        refresh = tick;
         tick.run();
     }
 
@@ -44,7 +65,7 @@ final class BootDiagnostics {
         if (b != null) synchronized (b) {
             long now = SystemClock.elapsedRealtime();
             boot = a.getString(R.string.diag_boot,
-                    b.failed || Kernel.ended() ? a.getString(R.string.diag_ended) : seconds(now, b.start),
+                    b.ended() ? a.getString(R.string.diag_ended) : seconds(now, b.start),
                     seconds(b.launched, b.start), seconds(b.connected, b.start),
                     seconds(b.first, b.start), seconds(b.ready, b.start),
                     b.last < 0 ? "—" : seconds(now, b.last),
