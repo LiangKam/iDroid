@@ -199,10 +199,8 @@ static void showSettings(char command) {
   FBSOpenApplicationService *service=[NSClassFromString(@"FBSOpenApplicationService") serviceWithDefaultShellEndpoint];
   if(fw && [service respondsToSelector:@selector(openApplication:withOptions:completion:)]){
     NSString *__unsafe_unretained *key=(NSString *__unsafe_unretained *)dlsym(fw,"FBSOpenApplicationOptionKeyPayloadURL");
-    NSString *__unsafe_unretained *unlock=(NSString *__unsafe_unretained *)dlsym(fw,"FBSOpenApplicationOptionKeyUnlockDevice");
     id opts=[NSClassFromString(@"FBSOpenApplicationOptions") optionsWithDictionary:@{
-      (key && *key ? *key : @"__PayloadURL"):url,
-      (unlock && *unlock ? *unlock : @"__UnlockDevice"):@YES}];
+      (key && *key ? *key : @"__PayloadURL"):url}];
     [service openApplication:@"com.apple.Preferences" withOptions:opts completion:^(id request,NSError *error){
       navResult([NSString stringWithFormat:@"%@ %@",page,error ?: @"opened"]);
     }];
