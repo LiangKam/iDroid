@@ -180,13 +180,37 @@ static void scan(void) {
 }
 
 // Only fixed guest Settings pages may be requested; never accept arbitrary URLs or commands.
+@interface FBSOpenApplicationOptions : NSObject
++ (instancetype)optionsWithDictionary:(NSDictionary*)options;
+@end
+@interface FBSOpenApplicationService : NSObject
++ (instancetype)serviceWithDefaultShellEndpoint;
+- (void)openApplication:(NSString*)bundle withOptions:(id)options completion:(void (^)(id,NSError*))completion;
+@end
+static void navResult(NSString *result) {
+  [result writeToFile:@"/private/var/idroid/nav-result" atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
 static void showSettings(char command) {
   NSString *page = command=='W' ? @"WIFI" : command=='L' ? @"Privacy&path=LOCATION" : command=='S' ? @"Sounds" : nil;
   if (!page) return;
   NSURL *url = [NSURL URLWithString:[@"prefs:root=" stringByAppendingString:page]];
-  LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
-  BOOL ok = [ws respondsToSelector:@selector(openSensitiveURL:withOptions:)] && [ws openSensitiveURL:url withOptions:@{}];
-  NSLog(@"Quick navigation %@: %@", page, ok ? @"accepted" : @"unavailable");
+  navResult([@"opening " stringByAppendingString:page]);
+  void *fw=dlopen("/System/Library/PrivateFrameworks/FrontBoardServices.framework/FrontBoardServices",RTLD_LAZY);
+  FBSOpenApplicationService *service=[NSClassFromString(@"FBSOpenApplicationService") serviceWithDefaultShellEndpoint];
+  if(fw && [service respondsToSelector:@selector(openApplication:withOptions:completion:)]){
+    NSString *__unsafe_unretained *key=dlsym(fw,"FBSOpenApplicationOptionKeyPayloadURL");
+    NSString *__unsafe_unretained *unlock=dlsym(fw,"FBSOpenApplicationOptionKeyUnlockDevice");
+    id opts=[NSClassFromString(@"FBSOpenApplicationOptions") optionsWithDictionary:@{
+      (key && *key ? *key : @"__PayloadURL"):url,
+      (unlock && *unlock ? *unlock : @"__UnlockDevice"):@YES}];
+    [service openApplication:@"com.apple.Preferences" withOptions:opts completion:^(id request,NSError *error){
+      navResult([NSString stringWithFormat:@"%@ %@",page,error ?: @"opened"]);
+    }];
+  }else{
+    LSApplicationWorkspace *ws=[NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
+    BOOL ok=[ws respondsToSelector:@selector(openSensitiveURL:withOptions:)] && [ws openSensitiveURL:url withOptions:@{}];
+    navResult([NSString stringWithFormat:@"%@ LS %@",page,ok?@"opened":@"unavailable"]);
+  }
 }
 
 int main(void) {
