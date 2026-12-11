@@ -782,30 +782,35 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     }
 
     // 浮钮从客体边缘发送滑动，避免与 Android 的系统导航争抢触点。
-    void quickSwipe(boolean home) {
+    enum Gesture { BACK, HOME, NOTIFICATIONS, SWITCHER, CONTROL_CENTER }
+    void quickSwipe(boolean home) { gesture(home ? Gesture.HOME : Gesture.BACK); }
+
+    void gesture(Gesture g) {
         if (!showsIos() || backHeld()) return;
         for (int id : pointerOfFinger) if (id != -1) return;
         int f = fingerOf(SYNTHETIC, true);
         if (f < 0) return;
-        backFinger = f;
-        backEnding = true;
-        float startX = home ? .5f : 0f, startY = home ? .995f : .5f;
-        link.touch(0, f, PanelLink.DOWN, startX, startY);
-        for (int i = 1; i <= 12; i++) {
-            final int step = i;
-            postDelayed(() -> {
-                if (backFinger != f || !backHeld()) return;
-                float t = step / 12f;
-                float x = home ? startX : .66f * t;
-                float y = home ? startY + (.35f - startY) * t : startY;
-                link.touch(0, f, PanelLink.MOVE, x, y);
-                if (step == 12) {
-                    link.touch(0, f, PanelLink.UP, x, y);
-                    pointerOfFinger[f] = -1;
-                    backFinger = -1;
-                }
-            }, i * 16L);
+        backFinger=f;
+        backEnding=true;
+        boolean top=g==Gesture.CONTROL_CENTER || g==Gesture.NOTIFICATIONS;
+        float x=g==Gesture.BACK?0f:top?(g==Gesture.CONTROL_CENTER?.91f:.09f):.5f;
+        float y=top?.002f:g==Gesture.BACK?.5f:.997f;
+        float endY=top?.80f:g==Gesture.BACK?y:g==Gesture.SWITCHER?.56f:.35f;
+        link.touch(0,f,PanelLink.DOWN,x,y);
+        for(int i=1;i<=16;i++){
+            final int step=i;
+            postDelayed(()->{
+                if(backFinger!=f || !backHeld())return;
+                float t=step/16f;
+                link.touch(0,f,PanelLink.MOVE,g==Gesture.BACK?.66f*t:x,y+(endY-y)*t);
+            },i*16L);
         }
+        // 多任务手势要在抬起前停住，快速松手会被 SpringBoard 当作回主页。
+        postDelayed(()->{
+            if(backFinger!=f || !backHeld())return;
+            link.touch(0,f,PanelLink.UP,g==Gesture.BACK?.66f:x,endY);
+            pointerOfFinger[f]=-1;backFinger=-1;
+        },g==Gesture.SWITCHER?890L:264L);
     }
 
     /** iOS is on the panel, to take a back gesture. */

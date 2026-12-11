@@ -6,4 +6,12 @@
     <string name="nav_volume">Media volume</string>
     <string name="nav_restart">Hold to restart iOS</string>
     <string name="nav_unavailable">Shortcut unavailable</string>
+    <string name="nav_notifications">Notification Center</string>
+    <string name="nav_apps">App switcher</string>
+    <string name="nav_control">Control Center</string>
+    <string name="nav_offline">Offline</string>
+    <string name="nav_mobile">Cellular</string>
+    <string name="nav_network">Network</string>
+    <string name="nav_online">Online</string>
+    <string name="nav_limited">Unverified</string>
 </resources>

@@ -44,6 +44,17 @@ final class GlassNavigation {
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(48),dp(48));lp.setMargins(dp(2),0,dp(2),0);
         row.addView(b,lp);b.setOnClickListener(v->action.run());
     }
+    void gestureButton(LinearLayout row,int icon,int label,PanelView.Gesture gesture){
+        button(row,icon,label,()->{close();panel.gesture(gesture);},false);
+    }
+    String network(){
+        android.net.ConnectivityManager cm=a.getSystemService(android.net.ConnectivityManager.class);
+        android.net.NetworkCapabilities n=cm.getNetworkCapabilities(cm.getActiveNetwork());
+        if(n==null)return a.getString(R.string.nav_offline);
+        String transport=n.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)?"Wi-Fi":n.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)?a.getString(R.string.nav_mobile):n.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)?"Ethernet":a.getString(R.string.nav_network);
+        if(n.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN))transport+=" · VPN";
+        return transport+" · "+a.getString(n.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)?R.string.nav_online:R.string.nav_limited);
+    }
     void launch(Intent i){close();try{a.startActivity(i);}catch(ActivityNotFoundException ex){
         Toast.makeText(a,R.string.nav_unavailable,Toast.LENGTH_SHORT).show();
     }}
@@ -58,8 +69,15 @@ final class GlassNavigation {
         if(!settings){
             button(r,R.drawable.nav_home,R.string.quick_home,()->{close();panel.quickSwipe(true);},false);
             button(r,R.drawable.nav_settings,R.string.settings_title,()->open(anchor,true),false);
+            r=row(box);
+            gestureButton(r,R.drawable.nav_notifications,R.string.nav_notifications,PanelView.Gesture.NOTIFICATIONS);
+            gestureButton(r,R.drawable.nav_apps,R.string.nav_apps,PanelView.Gesture.SWITCHER);
+            gestureButton(r,R.drawable.nav_control,R.string.nav_control,PanelView.Gesture.CONTROL_CENTER);
         }else{
-            r.setGravity(Gravity.LEFT);r=row(box);
+            r.setGravity(Gravity.LEFT);
+            TextView net=new TextView(a);net.setTextColor(-1);net.setTextSize(12);net.setText(network());r.addView(net);
+            net.postDelayed(new Runnable(){public void run(){if(net.isShown() && net.isAttachedToWindow()){net.setText(network());net.postDelayed(this,2000);}}},2000);
+            r=row(box);
             button(r,R.drawable.nav_wifi,R.string.nav_wifi,()->launch(new Intent(Settings.ACTION_WIFI_SETTINGS)),true);
             button(r,R.drawable.nav_location,R.string.nav_location,()->launch(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)),true);
             button(r,R.drawable.nav_switch,R.string.nav_switch,()->launch(new Intent(a,SettingsActivity.class)),true);
@@ -90,8 +108,8 @@ final class GlassNavigation {
         lp.width=width;lp.height=height;lp.x=Math.max(0,Math.min(xy[0],root.getWidth()-width));
         lp.y=Math.max(0,Math.min(xy[1],root.getHeight()-height));w.setAttributes(lp);
         w.getDecorView().setSystemUiVisibility(a.getWindow().getDecorView().getSystemUiVisibility());
-        anchor.setAlpha(0f);
-        d.setOnDismissListener(ignored->{if(dialog==null || dialog==d)anchor.setAlpha(1f);});
+        anchor.setVisibility(View.INVISIBLE);
+        d.setOnDismissListener(ignored->{if(dialog==null || dialog==d)anchor.setVisibility(View.VISIBLE);});
         d.setCanceledOnTouchOutside(true);d.show();
     }
     // 只重启当前客体。复用切系统时等待旧面板退出的逻辑，避免连回旧进程。
