@@ -1,18 +1,18 @@
 name: Guest navigation helper
 on:
   push:
-    branches: [tablet-cloud-latest, nav-clip-light]
+    branches: [tablet-cloud-latest]
     paths: ['guest/installer/**', '.github/workflows/guest-navigation.yml']
 permissions:
   contents: read
 jobs:
   helper:
-    runs-on: macos-latest
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v7
-      - run: |
-          sed -i '' 's/miphoneos-version-min=27.0/miphoneos-version-min=18.0/' scripts/build-installer.sh
-          scripts/build-installer.sh
+      - run: scripts/build-installer.sh
       - uses: actions/upload-artifact@v7
         with:
           name: guest-navigation-helper

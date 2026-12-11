@@ -16,4 +16,5 @@
     <string name="nav_assist">iOS 辅助触控</string>
     <string name="nav_enable_assist">开启 iOS 原生悬浮球</string>
     <string name="nav_control_hint">轻点打开控制中心，长按打开通知中心</string>
+    <string name="nav_brightness">窗口亮度 · 点太阳恢复系统亮度</string>
 </resources>

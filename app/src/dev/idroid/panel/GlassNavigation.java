@@ -83,6 +83,16 @@ final class GlassNavigation {
             r=row(box);
             button(r,R.drawable.nav_wifi,R.string.nav_wifi,()->guestPage('W'),true);
             button(r,R.drawable.nav_location,R.string.nav_location,()->guestPage('L'),true);
+            r=row(box);
+            button(r,R.drawable.clip_send,R.string.clip_send,()->{GuestClipboard.copy(a,true);close();},true);
+            button(r,R.drawable.clip_get,R.string.clip_get,()->{GuestClipboard.copy(a,false);close();},true);
+            LinearLayout brightness=row(box);
+            SeekBar slider=WindowBrightness.slider(a,d.getWindow());
+            button(brightness,R.drawable.nav_sun,R.string.nav_brightness,()->{
+                WindowBrightness.reset(a,d.getWindow());
+                slider.setProgress(WindowBrightness.systemLevel(a));
+            },false);
+            brightness.addView(slider,new LinearLayout.LayoutParams(dp(114),dp(48)));
             LinearLayout bottom=row(box);
             button(bottom,R.drawable.nav_switch,R.string.nav_switch,()->launch(new Intent(a,SettingsActivity.class)),true);
             bottom.addView(new HoldPower(),tileLayout());

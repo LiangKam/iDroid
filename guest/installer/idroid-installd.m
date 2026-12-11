@@ -31,6 +31,7 @@
 
 @interface LSApplicationWorkspace : NSObject
 + (instancetype)defaultWorkspace;
+- (BOOL)openApplicationWithBundleID:(NSString *)identifier;
 - (BOOL)_LSPrivateRebuildApplicationDatabasesForSystemApps:(BOOL)system internal:(BOOL)internal user:(BOOL)user;
 - (BOOL)openSensitiveURL:(NSURL*)url withOptions:(NSDictionary*)options;
 - (BOOL)applicationIsInstalled:(NSString*)bundleID;
@@ -184,6 +185,12 @@ static void navResult(NSString *result) {
   [result writeToFile:@"/private/var/idroid/nav-result" atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 static void showSettings(char command) {
+  if (command == 'C') {
+    LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
+    if ([ws respondsToSelector:@selector(openApplicationWithBundleID:)])
+      [ws openApplicationWithBundleID:@"dev.idroid.clip"];
+    return;
+  }
   if (command=='E') {
     void *ax=dlopen("/usr/lib/libAccessibility.dylib",RTLD_LAZY);
     Boolean (*isEnabled)(void)=ax?dlsym(ax,"_AXSAssistiveTouchEnabled"):NULL;
@@ -222,10 +229,7 @@ static void showSettings(char command) {
   }
 }
 
-#include "clipboard.h"
-
 int main(void) {
-  startClipboard();
   @autoreleasepool {
     watchHome();  // first: SpringBoard may finish while the inbox is scanned
     dlopen("/System/Library/PrivateFrameworks/MobileContainerManager.framework/MobileContainerManager", RTLD_NOW);

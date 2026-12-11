@@ -49,6 +49,7 @@ public final class SettingsActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        WindowBrightness.apply(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.BLACK);
@@ -162,6 +163,15 @@ public final class SettingsActivity extends Activity {
                     v -> { BatteryLink.setWatchOnCharger(this, !on); go(Page.MAIN); });
         }
         g = group(null);
+        android.widget.SeekBar brightness = WindowBrightness.slider(this, null);
+        row(g, getString(R.string.panel_brightness), getString(R.string.panel_brightness_reset), v -> {
+            WindowBrightness.reset(this, null);
+            brightness.setProgress(WindowBrightness.systemLevel(this));
+        });
+        g.addView(brightness);
+        g = group(null);
+        if (Device.current(this) == Device.PHONE)
+            row(g, getString(R.string.clip_title), getString(R.string.clip_detail), v -> GuestClipboard.menu(this));
         row(g, getString(R.string.settings_feedback), getString(R.string.settings_feedback_detail), v -> feedback());
         logsDetail = row(g, getString(R.string.settings_logs), getString(R.string.settings_logs_detail), v -> shareLogs());
         if (collecting) logsDetail.setText(R.string.logs_collecting);

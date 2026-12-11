@@ -248,6 +248,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        WindowBrightness.apply(this);
         if (quickButton != null) quickButton.setActive(QuickButton.visible(this));
         applyImmersiveMode();
     }

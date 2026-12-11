@@ -16,4 +16,5 @@
     <string name="nav_assist">iOS AssistiveTouch</string>
     <string name="nav_enable_assist">Enable iOS AssistiveTouch</string>
     <string name="nav_control_hint">Tap for Control Center, hold for Notification Center</string>
+    <string name="nav_brightness">Window brightness · tap sun for system default</string>
 </resources>
