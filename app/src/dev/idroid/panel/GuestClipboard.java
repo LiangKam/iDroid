@@ -4,6 +4,9 @@ package dev.idroid.panel;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.system.ErrnoException;
 import android.system.Os;
@@ -16,32 +19,87 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 /** User-initiated text transfers only. Never reads a URI, listens or runs in the background. */
 final class GuestClipboard {
-    private static final AtomicBoolean busy = new AtomicBoolean();
+    // 只在主线程处理用户主动发起的请求。外部 Intent 不能发起读取。
+    private static final Handler ui = new Handler(Looper.getMainLooper());
+    private static boolean busy;
+    private static Consumer<MainActivity> pending;
+    private static final Runnable expire = () -> {
+        pending = null;
+        busy = false;
+    };
     // One direction/status byte and an eight-byte request identifier.
     private static final int HEADER = 9, LIMIT = 4096;
 
+    private static boolean hasHelper(Activity a) {
+        String base = "assets/clip/Payload/Clip.app/";
+        try (ZipFile apk = new ZipFile(a.getApplicationInfo().sourceDir)) {
+            for (String file : new String[]{"Clip", "Info.plist"}) {
+                ZipEntry entry = apk.getEntry(base + file);
+                if (entry == null || entry.getSize() <= 0) return false;
+            }
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     static void menu(Activity a) {
+        String[] items = hasHelper(a)
+                ? new String[]{a.getString(R.string.clip_send), a.getString(R.string.clip_get),
+                        a.getString(R.string.clip_install)}
+                : new String[]{a.getString(R.string.clip_send), a.getString(R.string.clip_get)};
         new android.app.AlertDialog.Builder(a).setTitle(R.string.clip_title)
-                .setItems(new String[]{a.getString(R.string.clip_send), a.getString(R.string.clip_get),
-                        a.getString(R.string.clip_install)}, (dialog, i) -> {
+                .setItems(items, (dialog, i) -> {
                     if (i == 2) Installer.installClip(a);
                     else copy(a, i == 0);
                 }).show();
     }
 
+    private static void whenFocused(Consumer<MainActivity> action) {
+        pending = action;
+        ui.postDelayed(expire, 15000);
+    }
+
+    static void onPanelFocus(MainActivity panel) {
+        if (pending == null || panel.isFinishing() || panel.isDestroyed()) return;
+        Consumer<MainActivity> action = pending;
+        pending = null;
+        ui.removeCallbacks(expire);
+        action.accept(panel);
+    }
+
     static void copy(Activity a, boolean toGuest) {
-        if (!busy.compareAndSet(false, true)) return;
+        if (busy) return;
+        busy = true;
+        if (toGuest) {
+            transfer(a, true);
+            return;
+        }
+        // 设置快捷方式使用独立任务。先展示客体，让用户确认 iOS 粘贴提示。
+        whenFocused(panel -> transfer(panel, false));
+        if (a instanceof MainActivity) {
+            if (a.hasWindowFocus()) onPanelFocus((MainActivity) a);
+        } else {
+            a.startActivity(new Intent(a, MainActivity.class).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP |
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        }
+    }
+
+    private static void transfer(Activity a, boolean toGuest) {
         ClipboardManager manager = a.getSystemService(ClipboardManager.class);
         CharSequence content = null;
         if (toGuest) {
             ClipData clip = manager.getPrimaryClip();
             if (clip != null && clip.getItemCount() > 0) content = clip.getItemAt(0).getText();
             if (content == null || content.length() == 0) {
-                busy.set(false);
+                busy = false;
                 Toast.makeText(a, R.string.clip_failed, Toast.LENGTH_SHORT).show();
                 return;
             }
@@ -53,12 +111,20 @@ final class GuestClipboard {
             try { result = launch(a, text, reply); }
             catch (IOException | ErrnoException ex) { result = 0; }
             final int count = result;
-            a.runOnUiThread(() -> {
-                busy.set(false);
+            ui.post(() -> {
+                if (!toGuest && count > HEADER) {
+                    whenFocused(panel -> {
+                        panel.getSystemService(ClipboardManager.class).setPrimaryClip(
+                                ClipData.newPlainText("iOS", new String(reply, HEADER,
+                                        count - HEADER, StandardCharsets.UTF_8)));
+                        busy = false;
+                        Toast.makeText(panel, R.string.clip_ok, Toast.LENGTH_SHORT).show();
+                    });
+                    if (a.hasWindowFocus()) onPanelFocus((MainActivity) a);
+                    return;
+                }
+                busy = false;
                 if (a.isDestroyed() || a.isFinishing() || !a.hasWindowFocus()) return;
-                if (count > HEADER && !toGuest)
-                    manager.setPrimaryClip(ClipData.newPlainText("iOS",
-                            new String(reply, HEADER, count - HEADER, StandardCharsets.UTF_8)));
                 Toast.makeText(a, count < 0 ? R.string.clip_long : count == 0 ? R.string.clip_failed :
                         R.string.clip_ok, Toast.LENGTH_SHORT).show();
             });
