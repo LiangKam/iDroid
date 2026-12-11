@@ -173,4 +173,9 @@
     <string name="update_available">Version %1$s is available</string>
     <string name="update_failed">Could not check: %1$s</string>
 
+    <string name="exit_title">Last guest failure</string>
+    <string name="exit_detail">Preview a local summary without logs or screenshots</string>
+    <string name="exit_empty">No failure recorded.</string>
+    <string name="exit_share">Share summary</string>
+    <string name="exit_clear">Delete</string>
 </resources>
