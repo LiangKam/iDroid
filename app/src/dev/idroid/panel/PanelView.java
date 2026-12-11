@@ -140,7 +140,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     PanelView(Context context) {
         super(context);
         Device device = Device.current(context);
-        defaultAspect = device.aspect;
+        defaultAspect = device == Device.PHONE ? PanelConfig.effective(getContext()).aspect() : device.aspect;
         watch = device == Device.WATCH;
         readyAtLatest = watch ? WATCH_READY_MS : READY_AT_LATEST_MS;
         getHolder().addCallback(this);
@@ -176,6 +176,13 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     void setLink(PanelLink link) {
         synchronized (lock) { this.link = link; }
         onConnection(link, false);
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        int hz = requestedHz;
+        if (hz > 0) onRefreshRate(hz);
     }
 
     // ---- drawing ----
@@ -236,7 +243,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
         DisplayLink.surface(this, holder.getSurface());
         placeLayer();
-        if (requestedHz > 0) DisplayLink.frameRate(this, requestedHz);
+        int hz = requestedHz;
+        if (hz > 0) onRefreshRate(hz);
         draw();
         keepMoving();
     }

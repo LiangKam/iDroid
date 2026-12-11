@@ -16,6 +16,7 @@
 #include "battery.h"
 #include "gpu.h"
 #include "hostlink.h"
+#include "identity.h"
 #include "commpage.h"
 #include "loader.h"
 #include "log.h"
@@ -42,7 +43,7 @@ namespace {
 void usage() {
   fprintf(stderr,
           "usage: ikernel --root DIR [--log trap,missing,load,vm,path] [-e KEY=VALUE]... "
-          "[--panel-port N] [--refresh HZ] [--gpu SOCKET | --gpu-record FILE] [--gpu-not PROGRAM]... "
+          "[--panel WxH[@PPI]] [--panel-port N] [--refresh HZ] [--gpu SOCKET | --gpu-record FILE] [--gpu-not PROGRAM]... "
           "[--scratch DIR] [--battery-socket PATH] "
           "/guest/program [args...]\n");
   exit(2);
@@ -81,6 +82,7 @@ int main(int argc, char** argv) {
     sigaction(SIGSYS, &sa, nullptr);
   }
   const char* root = nullptr;
+  uint32_t pw = 0, ph = 0, ppi = 460;
   const char* gpu_record = nullptr;
   const char* gpu_host = nullptr;
   const char* scratch = nullptr;
@@ -116,6 +118,14 @@ int main(int argc, char** argv) {
       probe_add(addr, hits, reg, off, off2);
     }
     else if (!strcmp(argv[i], "--pid") && i + 1 < argc) first_pid = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--panel") && i + 1 < argc) {
+      const char* spec = argv[++i];
+      ppi = 460;
+      int end = 0;
+      bool ok = (sscanf(spec, "%ux%u@%u%n", &pw, &ph, &ppi, &end) == 3 && spec[end] == '\0') ||
+                (sscanf(spec, "%ux%u%n", &pw, &ph, &end) == 2 && spec[end] == '\0');
+      if (!ok || pw < 320 || ph < 320 || pw > 8192 || ph > 8192 || ((pw | ph) & 1) || ppi < 72 || ppi > 1000) usage();
+    }
     else if (!strcmp(argv[i], "--panel-port") && i + 1 < argc) hostlink::g_port = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--battery-socket") && i + 1 < argc) battery_socket = argv[++i];
     else if (!strcmp(argv[i], "--refresh") && i + 1 < argc) {
@@ -145,6 +155,7 @@ int main(int argc, char** argv) {
   log_init();
   if (scratch) path::set_shm_parent(scratch);
   path::set_root(root);
+  if (pw) identity::set_panel(pw, ph, ppi);
   {
     // The volume link's socket, beside the root (the app's files directory): a filesystem
     // socket there is this app's alone, its directory being 0700.

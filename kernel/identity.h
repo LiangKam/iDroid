@@ -23,6 +23,7 @@ struct Identity {
 
 // Read once a process, from the root set at start.
 const Identity& get();
+void set_panel(uint32_t width, uint32_t height, uint32_t ppi);
 // Whether the root is a phone's (the firmware iDroid was made for).
 bool phone();
 

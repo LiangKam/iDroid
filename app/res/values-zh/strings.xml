@@ -42,6 +42,8 @@
     <string name="gpu_apps">GPU 可以绘制手表的表盘和应用；屏幕由处理器合成。</string>
     <string name="gpu_no_host">这个版本的 App 不带 GPU 支持：iOS 将用处理器绘制。</string>
     <string name="gpu_refused">GPU 无法为 iOS 绘制：iOS 将用处理器绘制（较慢）。</string>
+    <string name="gpu_detail_missing">没有记录 GPU 检测的详情。</string>
+    <string name="gpu_copy">复制</string>
 
     <string name="background_title">后台运行</string>
     <string name="background_body">iOS 由几百个进程组成。Android 会结束一个 App 超过 32 个的子进程（“幽灵进程”限制），除非解除这个限制，否则 iOS 会被结束。</string>
@@ -126,6 +128,18 @@
 
     <!-- 设置（SettingsActivity），长按 App 图标进入。 -->
     <string name="settings_title">设置</string>
+    <string name="settings_res">显示分辨率</string>
+    <string name="settings_res_default">iPhone 默认 — 1170×2532</string>
+    <string name="settings_res_native">Android 原生 — %1$s（1:1 像素，切换后重启 iOS）</string>
+    <string name="settings_res_custom">自定义 — %1$s（切换后重启 iOS）</string>
+    <string name="res_choice_default">iPhone 默认（1170×2532）</string>
+    <string name="res_choice_native">Android 原生（%1$s，1:1 像素）</string>
+    <string name="res_choice_custom">自定义…</string>
+    <string name="res_custom_title">自定义分辨率</string>
+    <string name="res_custom_hint">竖屏像素尺寸（320–8192，自动对齐偶数）。切换分辨率会重启 iOS。</string>
+    <string name="res_custom_width">宽度</string>
+    <string name="res_custom_height">高度</string>
+    <string name="res_custom_invalid">请输入 320 到 8192 之间的宽度和高度。</string>
     <string name="settings_version">版本 %1$s</string>
     <string name="settings_update">检查更新</string>
     <string name="settings_device">设备</string>

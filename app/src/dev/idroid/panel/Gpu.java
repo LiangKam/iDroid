@@ -63,7 +63,7 @@ final class Gpu {
      * server compositing on the CPU (`--gpu-not backboardd`; the translator refuses the
      * two-plane blends it composites with).
      */
-    static List<String> start(Context c, File home) {
+    static List<String> start(Context c, File home, PanelConfig config) {
         String libs = c.getApplicationInfo().nativeLibraryDir;
         File host = new File(libs, HOST);
         if (!host.exists() || new File(home, "no-gpu").exists()) return Collections.emptyList();
@@ -90,14 +90,7 @@ final class Gpu {
                 cmd.addAll(driver(c, turnip));
                 List<String> flags = Kernel.lines(new File(home, "gpu-host.args"));
                 if (flags.isEmpty()) cmd.add("-v"); else cmd.addAll(flags);
-                // The pictures are the guest's panel (--mode): the app lays the panel out by
-                // them, and the identity says what the guest was told to draw. A watch's stay the
-                // iPhone's, as its case is sized from the watch's own (PanelView, WatchCase).
-                if (Device.current(c) != Device.WATCH) {
-                    int[] panel = panel(home);
-                    if (panel != null)
-                        Collections.addAll(cmd, "--mode", panel[0] + "x" + panel[1]);
-                }
+                if (config != null) Collections.addAll(cmd, "--mode", config.modeSpec());
                 Collections.addAll(cmd, "--display", libs + "/libidroidrelay.so", SOCKET);
                 long from = log.length();
                 Process p = launch(cmd, dir, log, small);
@@ -281,6 +274,34 @@ final class Gpu {
             }
         }
         return w > 0 && h > 0 ? new int[]{w, h} : null;
+    }
+
+    /** The probe's own log, kept short enough to read and paste from the setup screen. */
+    static String probeDetail(Context c, Probe outcome) {
+        StringBuilder detail = new StringBuilder();
+        // NO_HOST did not run the host or replace a log left by an earlier probe.
+        if (outcome != Probe.NO_HOST) {
+            File log = new File(Kernel.home(c), "gpu-probe.log");
+            try (RandomAccessFile r = new RandomAccessFile(log, "r")) {
+                byte[] b = new byte[(int) Math.min(r.length(), 65536)];
+                r.readFully(b);
+                for (String line : new String(b, java.nio.charset.StandardCharsets.UTF_8).split("\n")) {
+                    line = line.trim();
+                    if (!line.contains("the device is below the runtime floor: it lacks")
+                            && !line.contains("the device is below the runtime's floor: it lacks")
+                            && !line.startsWith("gpu-host:")) continue;
+                    int limit = Math.min(1024, 4096 - detail.length() - (detail.length() > 0 ? 1 : 0));
+                    if (limit < 2) break;
+                    if (detail.length() > 0) detail.append('\n');
+                    detail.append(line.length() > limit ? line.substring(0, limit - 1) + "…" : line);
+                    if (detail.length() >= 4096) break;
+                }
+            } catch (IOException e) {
+                // A missing or unreadable log is a finding too, not another probe.
+            }
+        }
+        return outcome.name() + "\n" + (detail.length() == 0
+                ? c.getString(R.string.gpu_detail_missing) : detail.toString());
     }
 
     /** What scripts/boot-gpu.sh gives ikernel, and why, is said there. */

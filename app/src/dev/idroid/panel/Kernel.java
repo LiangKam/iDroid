@@ -47,14 +47,19 @@ final class Kernel {
     /** Boots iOS unless it is running already (from this or an earlier app process). */
     static synchronized State boot(Context c) {
         if (!hasFirmware(c)) return State.NO_FIRMWARE;
-        if (process != null && process.isAlive()) return State.RUNNING;
+        File home = home(c);
+        boolean phone = Device.current(c) == Device.PHONE;
+        PanelConfig panel = phone ? PanelConfig.effective(c) : null;
+        String spec = phone ? panel.panelSpec() : "watch";
+        boolean same = !phone || spec.equals(readBootPanel(home));
+        if (same && process != null && process.isAlive()) return State.RUNNING;
         panelPort = savedPort(c);  // of a system an earlier app process booted
-        if (panelAnswers()) return State.RUNNING;
+        if (same && panelAnswers()) return State.RUNNING;
+        if (!same) switchTo(c, Device.PHONE);
         synchronized (bootLock) {
             killAll();  // what is left of a boot that no longer serves the panel
             ++generation;  // a watcher of the last boot's end belongs to that one, not this
         }
-        File home = home(c);
         java.util.List<String> extra = lines(new File(home, "ikernel.args"));
         Integer override = overridePort(extra);
         int port = override != null ? override : freePorts();
@@ -68,8 +73,11 @@ final class Kernel {
         cmd.add(BatteryLink.socketPath(c).getPath());
         GuestFiles.install(c, new File(home, "root"));  // the speaker's driver, the app installer, an 8-bit framebuffer
         // Hardware rendering, where the GPU's host starts.
-        boolean phone = Device.current(c) == Device.PHONE;
-        java.util.List<String> gpu = Gpu.start(c, home);
+        if (phone) {
+            cmd.add("--panel");
+            cmd.add(spec);
+        }
+        java.util.List<String> gpu = Gpu.start(c, home, panel);
         cmd.addAll(gpu);
         if (phone && gpu.isEmpty()) {
             // Drawn on the CPU, going Home from an app can abort backboardd ("found !=
@@ -98,6 +106,7 @@ final class Kernel {
                     .start();
             panelPort = port;
             savePort(c, port);
+            if (phone) writeBootPanel(home, spec);
             Log.i(TAG, "booted: " + ikernel);
             return State.RUNNING;
         } catch (IOException e) {
@@ -210,6 +219,26 @@ final class Kernel {
         while (panelAnswers() && android.os.SystemClock.uptimeMillis() < deadline)
             android.os.SystemClock.sleep(50);
         Device.select(c, d);
+    }
+
+    private static final String BOOT_PANEL_FILE = "boot.panel";
+    private static String readBootPanel(File home) {
+        File f = new File(home, BOOT_PANEL_FILE);
+        if (!f.exists()) return PanelConfig.DEFAULT.panelSpec();
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(f))) {
+            String line = r.readLine();
+            return line != null && !line.trim().isEmpty() ? line.trim() : PanelConfig.DEFAULT.panelSpec();
+        } catch (IOException e) {
+            return PanelConfig.DEFAULT.panelSpec();
+        }
+    }
+
+    private static void writeBootPanel(File home, String spec) {
+        try (java.io.FileWriter w = new java.io.FileWriter(new File(home, BOOT_PANEL_FILE))) {
+            w.write(spec + "\n");
+        } catch (IOException e) {
+            Log.w(TAG, "cannot record boot panel", e);
+        }
     }
 
     /** Powers the phone off: ends every guest process. */
