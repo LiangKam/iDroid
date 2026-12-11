@@ -155,7 +155,9 @@ jobs:
         shell: bash
         run: |
           # Fork 可能没有版本标签，用提交号标识本次测试包。
-          if ! git describe --tags --match 'v[0-9]*' HEAD >/dev/null 2>&1; then
+          if [[ "$GITHUB_REF" == refs/heads/tablet-cloud-latest ]]; then
+            export VERSION_NAME="0.5-nav-$(git rev-parse --short HEAD)"
+          elif ! git describe --tags --match 'v[0-9]*' HEAD >/dev/null 2>&1; then
             export VERSION_NAME="0.0-dev-$(git rev-parse --short HEAD)"
           fi
           scripts/build-apk.sh | tee build/apk.log
