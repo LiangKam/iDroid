@@ -5,7 +5,8 @@
 <plist version="1.0">
 <dict>
   <!-- Launch the guest Settings app for the three fixed navigation shortcuts. -->
-  <key>com.apple.frontboard.launchapplications</key><true/>
+  <key>com.apple.springboard.opensensitiveurl</key><true/>
+  <key>com.apple.springboard.deliveropenurlusingworkspace</key><true/>
   <key>platform-application</key><true/>
   <key>com.apple.private.security.no-sandbox</key><true/>
   <key>com.apple.private.security.container-manager</key><true/>

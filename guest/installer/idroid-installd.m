@@ -180,13 +180,6 @@ static void scan(void) {
 }
 
 // Only fixed guest Settings pages may be requested; never accept arbitrary URLs or commands.
-@interface FBSOpenApplicationOptions : NSObject
-+ (instancetype)optionsWithDictionary:(NSDictionary*)options;
-@end
-@interface FBSOpenApplicationService : NSObject
-+ (instancetype)serviceWithDefaultShellEndpoint;
-- (void)openApplication:(NSString*)bundle withOptions:(id)options completion:(void (^)(id,NSError*))completion;
-@end
 static void navResult(NSString *result) {
   [result writeToFile:@"/private/var/idroid/nav-result" atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
@@ -195,19 +188,17 @@ static void showSettings(char command) {
   if (!page) return;
   NSURL *url = [NSURL URLWithString:[@"prefs:root=" stringByAppendingString:page]];
   navResult([@"opening " stringByAppendingString:page]);
-  void *fw=dlopen("/System/Library/PrivateFrameworks/FrontBoardServices.framework/FrontBoardServices",RTLD_LAZY);
-  FBSOpenApplicationService *service=[NSClassFromString(@"FBSOpenApplicationService") serviceWithDefaultShellEndpoint];
-  if(fw && [service respondsToSelector:@selector(openApplication:withOptions:completion:)]){
-    NSString *__unsafe_unretained *key=(NSString *__unsafe_unretained *)dlsym(fw,"FBSOpenApplicationOptionKeyPayloadURL");
-    id opts=[NSClassFromString(@"FBSOpenApplicationOptions") optionsWithDictionary:@{
-      (key && *key ? *key : @"__PayloadURL"):url}];
-    [service openApplication:@"com.apple.Preferences" withOptions:opts completion:^(id request,NSError *error){
-      navResult([NSString stringWithFormat:@"%@ %@",page,error ?: @"opened"]);
-    }];
-  }else{
-    LSApplicationWorkspace *ws=[NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
-    BOOL ok=[ws respondsToSelector:@selector(openSensitiveURL:withOptions:)] && [ws openSensitiveURL:url withOptions:@{}];
-    navResult([NSString stringWithFormat:@"%@ LS %@",page,ok?@"opened":@"unavailable"]);
+  dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices",RTLD_LAZY);
+  LSApplicationWorkspace *ws=[NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
+  BOOL ok=[ws respondsToSelector:@selector(openSensitiveURL:withOptions:)] && [ws openSensitiveURL:url withOptions:@{}];
+  navResult([NSString stringWithFormat:@"%@ LS %@ (%@)",page,ok?@"opened":@"unavailable",NSStringFromClass(ws.class)]);
+  if(!ok) {
+    void *framework=dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices",RTLD_LAZY);
+    Boolean (*openSettingsURL)(CFURLRef,Boolean)=framework?dlsym(framework,"SBSOpenSensitiveURLAndUnlock"):NULL;
+    if(openSettingsURL) {
+      Boolean opened=openSettingsURL((__bridge CFURLRef)url,false);
+      navResult([NSString stringWithFormat:@"%@ SBS %@",page,opened?@"opened":@"unavailable"]);
+    }
   }
 }
 
