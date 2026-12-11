@@ -464,8 +464,8 @@ static OSStatus Initialize(AudioServerPlugInDriverRef driver, AudioServerPlugInH
   mach_timebase_info(&tb);
   gHostTicksPerFrame = (1e9 / kSampleRate) * tb.denom / tb.numer;
   signal(SIGPIPE, SIG_IGN);
-  gMic = open("/private/var/tmp/idroid-mic-pcm", O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
-  gDemand = open("/private/var/tmp/idroid-mic-demand", O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+  gMic = open("/private/var/idroid-mic-pcm", O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+  gDemand = open("/private/var/idroid-mic-demand", O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
   gSpeaker = open("/dev/idroid-audio", O_WRONLY | O_CLOEXEC);
   const UInt32 format[4] = {0x55414449 /* 'IDAU' */, (UInt32)kSampleRate, kChannels, 16};
   if (gSpeaker >= 0) write(gSpeaker, format, sizeof format);
