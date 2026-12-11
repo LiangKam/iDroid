@@ -195,7 +195,7 @@ static void showSettings(char command) {
     }
     command='A'; // An older firmware may expose only the Settings pane.
   }
-  NSString *page = command=='W' ? @"WIFI" : command=='L' ? @"Privacy&path=LOCATION" : command=='S' ? @"Sounds" : command=='A' ? @"ACCESSIBILITY&path=TOUCH_REACHABILITY_TITLE/AIR_TOUCH_TITLE" : nil;
+  NSString *page = command=='W' ? @"WIFI" : command=='L' ? @"Privacy&path=LOCATION" : command=='A' ? @"ACCESSIBILITY&path=TOUCH_REACHABILITY_TITLE/AIR_TOUCH_TITLE" : nil;
   if (!page) return;
   NSURL *url = [NSURL URLWithString:[@"prefs:root=" stringByAppendingString:page]];
   navResult([@"opening " stringByAppendingString:page]);
