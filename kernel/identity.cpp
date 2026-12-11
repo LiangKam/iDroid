@@ -63,6 +63,14 @@ const Identity& get() {
   return g_id;
 }
 
+// Load the device identity first, then override just this boot's display geometry.
+void set_panel(uint32_t width, uint32_t height, uint32_t ppi) {
+  get();
+  g_id.panel_width = width;
+  g_id.panel_height = height;
+  g_id.panel_ppi = ppi;
+}
+
 bool phone() { return strncmp(get().machine, "iPhone", 6) == 0; }
 
 }  // namespace idroid::identity

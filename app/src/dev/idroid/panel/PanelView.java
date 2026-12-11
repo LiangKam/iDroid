@@ -140,7 +140,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     PanelView(Context context) {
         super(context);
         Device device = Device.current(context);
-        defaultAspect = device.aspect;
+        defaultAspect = device == Device.PHONE ? PanelConfig.effective(getContext()).aspect() : device.aspect;
         watch = device == Device.WATCH;
         readyAtLatest = watch ? WATCH_READY_MS : READY_AT_LATEST_MS;
         getHolder().addCallback(this);
