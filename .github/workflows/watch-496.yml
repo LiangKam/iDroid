@@ -1,0 +1,52 @@
+name: Watch upstream PR 496
+on:
+  schedule:
+    - cron: '13,43 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+concurrency: watch-upstream-496
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      closed: ${{ steps.check.outputs.closed }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=tiann/iDroid
+          pr=$(gh api "repos/$repo/pulls/496")
+          state=$(jq -r .state <<<"$pr")
+          echo "closed=$([[ $state == closed ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "### [tiann/iDroid #496](https://github.com/$repo/pull/496)" >> "$GITHUB_STEP_SUMMARY"
+          jq -r '"State: " + .state + " · merged: " + (.merged|tostring) + " · head: " + .head.sha' <<<"$pr" >> "$GITHUB_STEP_SUMMARY"
+          [[ $state == open ]] || exit 0
+          since=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/watch-496.yml/runs?status=success&per_page=1" --jq '.workflow_runs[0].created_at // "2026-12-11T13:44:48Z"')
+          for path in issues/496/comments pulls/496/reviews pulls/496/comments; do
+            gh api --paginate "repos/$repo/$path?per_page=100" | jq -r --arg t "$since" '.[] | select((.updated_at // .submitted_at) > $t) | .html_url' >> changes
+          done
+          sort -u changes -o changes
+          echo "New or updated feedback since $since: $(wc -l < changes)" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -s changes ]]; then
+            echo "::notice::New feedback on upstream PR 496. See the run summary."
+            cat changes >> "$GITHUB_STEP_SUMMARY"
+          fi
+          gh api "repos/$repo/commits/$(jq -r .head.sha <<<"$pr")/check-runs" --jq '.check_runs[] | "- " + .name + ": " + (.conclusion // .status)' >> "$GITHUB_STEP_SUMMARY"
+  stop:
+    needs: inspect
+    if: needs.inspect.outputs.closed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/watch-496.yml/disable"
+
