@@ -49,8 +49,9 @@ final class WindowBrightness {
             }
         };
         follow.setText(R.string.panel_brightness_follow);
-        follow.setOnClickListener(v -> {
-            p.edit().putBoolean(FOLLOW, follow.isChecked()).apply();
+        follow.setOnCheckedChangeListener((button, checked) -> {
+            if (checked == followsSystem(p)) return; // refresh() restores the saved state
+            p.edit().putBoolean(FOLLOW, checked).apply();
             refresh(a, overlay, follow, bar);
         });
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
