@@ -34,8 +34,13 @@ final class GlassNavigation {
     void button(LinearLayout row,int res,int label,Runnable action,boolean tile){
         ImageButton b=new ImageButton(a);b.setContentDescription(a.getString(label));b.setImageResource(res);
         b.setScaleType(ImageView.ScaleType.CENTER);
+        boolean selected=false;
+        if(res==R.drawable.nav_wifi){android.net.ConnectivityManager cm=a.getSystemService(android.net.ConnectivityManager.class);
+            android.net.NetworkCapabilities net=cm.getNetworkCapabilities(cm.getActiveNetwork());
+            selected=net!=null && net.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI);}
+        if(res==R.drawable.nav_location && Build.VERSION.SDK_INT>=28)selected=a.getSystemService(android.location.LocationManager.class).isLocationEnabled();
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x66ffffff),
-                tile?glass(26,0x558f99a8,0x50293442):null,glass(26,-1,-1)));
+                tile?glass(26,selected?0xff529fff:0x558f99a8,selected?0xff1761da:0x50293442):null,glass(26,-1,-1)));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(48),dp(48));lp.setMargins(dp(2),0,dp(2),0);
         row.addView(b,lp);b.setOnClickListener(v->action.run());
     }
@@ -78,11 +83,15 @@ final class GlassNavigation {
         w.setBackgroundDrawable(glass(settings?25:30,0xcf525967,0xdd20232b));
         if(Build.VERSION.SDK_INT>=31)w.setBackgroundBlurRadius(dp(22));
         int[] xy=new int[2];anchor.getLocationOnScreen(xy);
-        box.measure(0,0);int width=box.getMeasuredWidth(),height=box.getMeasuredHeight();
+        int width=Math.min(root.getWidth(),dp(settings?206:164));
+        box.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.UNSPECIFIED);
+        int height=box.getMeasuredHeight();
         w.setGravity(Gravity.TOP|Gravity.LEFT);WindowManager.LayoutParams lp=w.getAttributes();
         lp.width=width;lp.height=height;lp.x=Math.max(0,Math.min(xy[0],root.getWidth()-width));
         lp.y=Math.max(0,Math.min(xy[1],root.getHeight()-height));w.setAttributes(lp);
         w.getDecorView().setSystemUiVisibility(a.getWindow().getDecorView().getSystemUiVisibility());
+        anchor.setAlpha(0f);
+        d.setOnDismissListener(ignored->{if(dialog==null || dialog==d)anchor.setAlpha(1f);});
         d.setCanceledOnTouchOutside(true);d.show();
     }
     // 只重启当前客体。复用切系统时等待旧面板退出的逻辑，避免连回旧进程。
