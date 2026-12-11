@@ -32,6 +32,7 @@
 @interface LSApplicationWorkspace : NSObject
 + (instancetype)defaultWorkspace;
 - (BOOL)_LSPrivateRebuildApplicationDatabasesForSystemApps:(BOOL)system internal:(BOOL)internal user:(BOOL)user;
+- (BOOL)openSensitiveURL:(NSURL*)url withOptions:(NSDictionary*)options;
 - (BOOL)applicationIsInstalled:(NSString*)bundleID;
 @end
 
@@ -178,6 +179,16 @@ static void scan(void) {
   }
 }
 
+// Only fixed guest Settings pages may be requested; never accept arbitrary URLs or commands.
+static void showSettings(char command) {
+  NSString *page = command=='W' ? @"WIFI" : command=='L' ? @"Privacy&path=LOCATION" : command=='S' ? @"Sounds" : nil;
+  if (!page) return;
+  NSURL *url = [NSURL URLWithString:[@"prefs:root=" stringByAppendingString:page]];
+  LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
+  BOOL ok = [ws respondsToSelector:@selector(openSensitiveURL:withOptions:)] && [ws openSensitiveURL:url withOptions:@{}];
+  NSLog(@"Quick navigation %@: %@", page, ok ? @"accepted" : @"unavailable");
+}
+
 int main(void) {
   @autoreleasepool {
     watchHome();  // first: SpringBoard may finish while the inbox is scanned
@@ -196,7 +207,11 @@ int main(void) {
       scan();
       char buf[64];
       if (fd < 0) sleep(10);
-      else if (read(fd, buf, sizeof buf) < 0 && errno != EINTR) return 1;  // launchd starts it again
+      else {
+        ssize_t count=read(fd,buf,sizeof buf);
+        if(count<0 && errno!=EINTR) return 1;
+        for(ssize_t i=0;i<count;++i) @autoreleasepool { showSettings(buf[i]); }
+      }  // launchd starts it again
     }
   }
 }

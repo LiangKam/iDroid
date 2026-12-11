@@ -14,4 +14,5 @@
     <string name="nav_network">Network</string>
     <string name="nav_online">Online</string>
     <string name="nav_limited">Unverified</string>
+    <string name="nav_sound">iOS Sounds</string>
 </resources>

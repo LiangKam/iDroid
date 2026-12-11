@@ -14,4 +14,5 @@
     <string name="nav_network">网络</string>
     <string name="nav_online">已联网</string>
     <string name="nav_limited">未验证互联网</string>
+    <string name="nav_sound">iOS 声音与触感</string>
 </resources>

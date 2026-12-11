@@ -34,15 +34,14 @@ final class GlassNavigation {
     void button(LinearLayout row,int res,int label,Runnable action,boolean tile){
         ImageButton b=new ImageButton(a);b.setContentDescription(a.getString(label));b.setImageResource(res);
         b.setScaleType(ImageView.ScaleType.CENTER);
-        boolean selected=false;
-        if(res==R.drawable.nav_wifi){android.net.ConnectivityManager cm=a.getSystemService(android.net.ConnectivityManager.class);
-            android.net.NetworkCapabilities net=cm.getNetworkCapabilities(cm.getActiveNetwork());
-            selected=net!=null && net.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI);}
-        if(res==R.drawable.nav_location && Build.VERSION.SDK_INT>=28)selected=a.getSystemService(android.location.LocationManager.class).isLocationEnabled();
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x66ffffff),
-                tile?glass(26,selected?0xff529fff:0x558f99a8,selected?0xff1761da:0x50293442):null,glass(26,-1,-1)));
+                tile?glass(26,0x558f99a8,0x50293442):null,glass(26,-1,-1)));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(48),dp(48));lp.setMargins(dp(2),0,dp(2),0);
         row.addView(b,lp);b.setOnClickListener(v->action.run());
+    }
+    void guestPage(char page){
+        close();if(!Installer.settings(a,(byte)page))
+            Toast.makeText(a,R.string.nav_unavailable,Toast.LENGTH_SHORT).show();
     }
     void gestureButton(LinearLayout row,int icon,int label,PanelView.Gesture gesture){
         button(row,icon,label,()->{close();panel.gesture(gesture);},false);
@@ -70,17 +69,18 @@ final class GlassNavigation {
             button(r,R.drawable.nav_home,R.string.quick_home,()->{close();panel.quickSwipe(true);},false);
             button(r,R.drawable.nav_settings,R.string.settings_title,()->open(anchor,true),false);
             r=row(box);
-            gestureButton(r,R.drawable.nav_notifications,R.string.nav_notifications,PanelView.Gesture.NOTIFICATIONS);
+            button(r,R.drawable.nav_notifications,R.string.nav_sound,()->guestPage('S'),false);
             gestureButton(r,R.drawable.nav_apps,R.string.nav_apps,PanelView.Gesture.SWITCHER);
             gestureButton(r,R.drawable.nav_control,R.string.nav_control,PanelView.Gesture.CONTROL_CENTER);
         }else{
             r.setGravity(Gravity.LEFT);
-            TextView net=new TextView(a);net.setTextColor(-1);net.setTextSize(12);net.setText(network());r.addView(net);
-            net.postDelayed(new Runnable(){public void run(){if(net.isShown() && net.isAttachedToWindow()){net.setText(network());net.postDelayed(this,2000);}}},2000);
+            TextView net=new TextView(a);net.setTextColor(-1);net.setTextSize(12);net.setText("Android · "+network());r.addView(net);
+            net.postDelayed(new Runnable(){public void run(){if(net.isShown() && net.isAttachedToWindow()){net.setText("Android · "+network());net.postDelayed(this,2000);}}},2000);
             r=row(box);
-            button(r,R.drawable.nav_wifi,R.string.nav_wifi,()->launch(new Intent(Settings.ACTION_WIFI_SETTINGS)),true);
-            button(r,R.drawable.nav_location,R.string.nav_location,()->launch(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)),true);
+            button(r,R.drawable.nav_wifi,R.string.nav_wifi,()->guestPage('W'),true);
+            button(r,R.drawable.nav_location,R.string.nav_location,()->guestPage('L'),true);
             button(r,R.drawable.nav_switch,R.string.nav_switch,()->launch(new Intent(a,SettingsActivity.class)),true);
+            LinearLayout gestures=row(box);gestureButton(gestures,R.drawable.nav_down,R.string.nav_notifications,PanelView.Gesture.NOTIFICATIONS);
             LinearLayout vol=row(box);
             ImageView speaker=new ImageView(a);speaker.setImageResource(R.drawable.nav_volume);
             vol.addView(speaker,dp(28),dp(28));
