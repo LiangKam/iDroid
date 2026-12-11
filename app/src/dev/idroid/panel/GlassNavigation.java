@@ -6,9 +6,7 @@ import android.content.*;
 import android.content.res.ColorStateList;
 import android.graphics.*;
 import android.graphics.drawable.*;
-import android.media.AudioManager;
 import android.os.*;
-import android.provider.Settings;
 import android.view.*;
 import android.widget.*;
 
@@ -81,18 +79,6 @@ final class GlassNavigation {
             button(r,R.drawable.nav_location,R.string.nav_location,()->guestPage('L'),true);
             button(r,R.drawable.nav_switch,R.string.nav_switch,()->launch(new Intent(a,SettingsActivity.class)),true);
             LinearLayout gestures=row(box);gestureButton(gestures,R.drawable.nav_down,R.string.nav_notifications,PanelView.Gesture.NOTIFICATIONS);
-            LinearLayout vol=row(box);
-            ImageView speaker=new ImageView(a);speaker.setImageResource(R.drawable.nav_volume);
-            vol.addView(speaker,dp(28),dp(28));
-            AudioManager audio=a.getSystemService(AudioManager.class);
-            SeekBar slider=new SeekBar(a);slider.setContentDescription(a.getString(R.string.nav_volume));
-            slider.setMax(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));slider.setProgress(audio.getStreamVolume(AudioManager.STREAM_MUSIC));
-            slider.setThumbTintList(ColorStateList.valueOf(-1));slider.setProgressTintList(ColorStateList.valueOf(-1));
-            vol.addView(slider,dp(130),dp(50));
-            slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-                public void onProgressChanged(SeekBar s,int p,boolean user){if(user) audio.setStreamVolume(AudioManager.STREAM_MUSIC,p,0);}
-                public void onStartTrackingTouch(SeekBar s){} public void onStopTrackingTouch(SeekBar s){}
-            });
             View line=new View(a);line.setBackgroundColor(0x55ffffff);box.addView(line,-1,dp(1));
             HoldPower power=new HoldPower();box.addView(power,dp(54),dp(54));
         }
