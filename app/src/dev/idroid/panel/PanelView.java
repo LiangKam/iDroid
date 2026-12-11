@@ -795,22 +795,27 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         boolean top=g==Gesture.CONTROL_CENTER || g==Gesture.NOTIFICATIONS;
         float x=g==Gesture.BACK?0f:top?(g==Gesture.CONTROL_CENTER?.91f:.09f):.5f;
         float y=top?.002f:g==Gesture.BACK?.5f:.997f;
-        float endY=top?.80f:g==Gesture.BACK?y:g==Gesture.SWITCHER?.56f:.35f;
+        float endY=top?.80f:g==Gesture.BACK?y:g==Gesture.SWITCHER?.5f:.35f;
         link.touch(0,f,PanelLink.DOWN,x,y);
-        for(int i=1;i<=16;i++){
+        final int steps=g==Gesture.SWITCHER?40:16;
+        for(int i=1;i<=steps;i++){
             final int step=i;
             postDelayed(()->{
                 if(backFinger!=f || !backHeld())return;
-                float t=step/16f;
+                float t=step/(float)steps;
+                if(g==Gesture.SWITCHER)t=1f-(1f-t)*(1f-t)*(1f-t);
                 link.touch(0,f,PanelLink.MOVE,g==Gesture.BACK?.66f*t:x,y+(endY-y)*t);
             },i*16L);
         }
+        if(g==Gesture.SWITCHER)for(int ms=656;ms<1240;ms+=16)postDelayed(()->{
+            if(backFinger==f && backHeld())link.touch(0,f,PanelLink.MOVE,x,endY);
+        },ms);
         // 多任务手势要在抬起前停住，快速松手会被 SpringBoard 当作回主页。
         postDelayed(()->{
             if(backFinger!=f || !backHeld())return;
             link.touch(0,f,PanelLink.UP,g==Gesture.BACK?.66f:x,endY);
             pointerOfFinger[f]=-1;backFinger=-1;
-        },g==Gesture.SWITCHER?890L:264L);
+        },g==Gesture.SWITCHER?1240L:264L);
     }
 
     /** iOS is on the panel, to take a back gesture. */
