@@ -28,6 +28,7 @@ final class GuestClipboard {
     // 只在主线程处理用户主动发起的请求。外部 Intent 不能发起读取。
     private static final Handler ui = new Handler(Looper.getMainLooper());
     private static boolean busy;
+    private static long expiresAt;
     private static Consumer<MainActivity> pending;
     private static final Runnable expire = () -> {
         pending = null;
@@ -62,6 +63,7 @@ final class GuestClipboard {
     }
 
     private static void whenFocused(Consumer<MainActivity> action) {
+        expiresAt = SystemClock.elapsedRealtime() + 15000;
         pending = action;
         ui.postDelayed(expire, 15000);
     }
@@ -71,6 +73,11 @@ final class GuestClipboard {
         Consumer<MainActivity> action = pending;
         pending = null;
         ui.removeCallbacks(expire);
+        // Handler delays exclude deep sleep, so recheck before touching the clipboard.
+        if (SystemClock.elapsedRealtime() >= expiresAt) {
+            busy = false;
+            return;
+        }
         action.accept(panel);
     }
 
