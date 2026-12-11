@@ -364,6 +364,8 @@ public final class SetupActivity extends Activity {
             return;
         }
         next.setEnabled(false);
+        if (Device.current(this) == Device.PHONE && !DownloadService.running())
+            button(body, getString(R.string.restore_full), v -> startActivity(new Intent(this, BackupActivity.class)));
         String total = Setup.bytes(FirmwareDownload.total(this));
         Device device = Device.current(this);
         text(body, getString(R.string.firmware_body, device.version, device.build, device.name, total, device.system), 16, WHITE);
