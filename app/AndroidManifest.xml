@@ -53,7 +53,7 @@
         <!-- The logs' archives, to the app they are shared with (LogShare). -->
         <provider
             android:name=".LogProvider"
-            android:authorities="dev.idroid.panel.logs"
+            android:authorities="dev.idroid.panel.cloudbuild.logs"
             android:exported="false"
             android:grantUriPermissions="true" />
         <service
