@@ -205,7 +205,7 @@ Sys do_open(int64_t dirfd, uint64_t p, int dflags, int mode) {
     struct stat st;
     if (lstat(fifo, &st) != 0 || !S_ISFIFO(st.st_mode) || st.st_uid != getuid() || (st.st_mode & 0077))
       return Sys::fail(d::EACCES_);
-    return host(open(fifo, O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+    return host(open(fifo, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | (lflags & O_NONBLOCK)));
   }
   if (!strcmp(host_path, "/dev/idroid-camera-stream")) return open_camera(lflags, 5);
   if (!strcmp(host_path, "/dev/idroid-camera-front-stream")) return open_camera(lflags, 7);

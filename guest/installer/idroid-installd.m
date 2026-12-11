@@ -23,6 +23,7 @@
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <mach-o/fat.h>
 #include <mach-o/loader.h>
 #include <notify.h>
@@ -234,24 +235,35 @@ static void runAction(char command) {
   }
 }
 
-// A blocking reader in its own queue leaves the IPA inbox available during every request.
+// The host closes its writer after each action. Keep a reader alive across every
+// handover so a second writer can never drop a command into a disappearing pipe.
 static void watchControls(void) {
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-    for (;;) {
-      int fd = open("/dev/idroid-quick-actions", O_RDONLY | O_CLOEXEC);
-      if (fd < 0) {
+    const char *path = "/dev/idroid-quick-actions";
+    struct pollfd p = {open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC), POLLIN, 0};
+    while (p.fd >= 0) {
+      if (poll(&p, 1, -1) < 0) {
         if (errno == EINTR) continue;
-        NSLog(@"guest quick actions unavailable: %s", strerror(errno));
-        return;
+        break;
       }
-      char commands[64];
-      ssize_t count;
-      do {
-        count = read(fd, commands, sizeof commands);
-        for (ssize_t i = 0; i < count; ++i) @autoreleasepool { runAction(commands[i]); }
-      } while (count > 0 || (count < 0 && errno == EINTR));
-      close(fd);
+      if (p.revents & (POLLERR | POLLNVAL)) break;
+      if (p.revents & POLLIN) {
+        char commands[64];
+        ssize_t n = read(p.fd, commands, sizeof commands);
+        if (n < 0 && errno != EINTR && errno != EAGAIN) break;
+        for (ssize_t i = 0; i < n; ++i) @autoreleasepool { runAction(commands[i]); }
+      }
+      if (p.revents & POLLHUP) {
+        // A fresh Linux FIFO reader waits for the next writer without polling the old HUP.
+        // Open it before closing the old one: unread bytes stay in the same kernel pipe.
+        int next;
+        do { next = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC); } while (next < 0 && errno == EINTR);
+        close(p.fd);
+        p.fd = next;
+      }
     }
+    if (p.fd >= 0) close(p.fd);
+    NSLog(@"guest quick action reader stopped");
   });
 }
 
