@@ -184,6 +184,17 @@ static void navResult(NSString *result) {
   [result writeToFile:@"/private/var/idroid/nav-result" atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 static void showSettings(char command) {
+  if (command=='E') {
+    void *ax=dlopen("/usr/lib/libAccessibility.dylib",RTLD_LAZY);
+    Boolean (*isEnabled)(void)=ax?dlsym(ax,"_AXSAssistiveTouchEnabled"):NULL;
+    void (*enable)(Boolean)=ax?dlsym(ax,"_AXSAssistiveTouchSetEnabled"):NULL;
+    if(enable && isEnabled) {
+      if(!isEnabled()) enable(true);
+      navResult(isEnabled()?@"AssistiveTouch enabled":@"AssistiveTouch enable requested");
+      return;
+    }
+    command='A'; // An older firmware may expose only the Settings pane.
+  }
   NSString *page = command=='W' ? @"WIFI" : command=='L' ? @"Privacy&path=LOCATION" : command=='S' ? @"Sounds" : command=='A' ? @"ACCESSIBILITY&path=TOUCH_REACHABILITY_TITLE/AIR_TOUCH_TITLE" : nil;
   if (!page) return;
   NSURL *url = [NSURL URLWithString:[@"prefs:root=" stringByAppendingString:page]];

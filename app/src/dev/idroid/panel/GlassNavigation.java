@@ -66,6 +66,7 @@ final class GlassNavigation {
         if(!settings){
             button(r,R.drawable.nav_home,R.string.quick_home,()->{close();panel.quickSwipe(true);},false);
             button(r,R.drawable.nav_settings,R.string.settings_title,()->open(anchor,true),false);
+            button(r,R.drawable.nav_assist,R.string.nav_enable_assist,()->guestPage('E'),false);
             r=row(box);
             button(r,R.drawable.nav_notifications,R.string.nav_sound,()->guestPage('S'),false);
             gestureButton(r,R.drawable.nav_apps,R.string.nav_apps,PanelView.Gesture.SWITCHER);
@@ -94,7 +95,7 @@ final class GlassNavigation {
         w.setBackgroundDrawable(glass(settings?25:30,0xcf525967,0xdd20232b));
         if(Build.VERSION.SDK_INT>=31)w.setBackgroundBlurRadius(dp(22));
         int[] xy=new int[2];anchor.getLocationOnScreen(xy);
-        int width=Math.min(root.getWidth(),dp(settings?206:164));
+        int width=Math.min(root.getWidth(),dp(settings?206:216));
         box.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.UNSPECIFIED);
         int height=box.getMeasuredHeight();
         w.setGravity(Gravity.TOP|Gravity.LEFT);WindowManager.LayoutParams lp=w.getAttributes();

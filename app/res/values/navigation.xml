@@ -17,4 +17,5 @@
     <string name="nav_assist">iOS AssistiveTouch</string>
     <string name="nav_hide">Hide Android navigation button</string>
     <string name="nav_restore">Restore it from the launcher icon’s Settings shortcut.</string>
+    <string name="nav_enable_assist">Enable iOS AssistiveTouch</string>
 </resources>
