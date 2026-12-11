@@ -26,8 +26,12 @@ final class MicLink {
     private final MainActivity panel;
     private volatile Thread worker;
 
+    static boolean optedIn(Context c) {
+        return c.getSharedPreferences("panel", 0).getBoolean(KEY, false);
+    }
+
     static boolean enabled(Context c) {
-        return c.getSharedPreferences("panel", 0).getBoolean(KEY, false) &&
+        return optedIn(c) &&
                 c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
     }
 
@@ -91,6 +95,29 @@ final class MicLink {
 
     // 只有前台窗口读请求，录音设备随客体的输入周期启停。
     private synchronized void serve() {
+        Thread current = Thread.currentThread();
+        try {
+            while (worker == current) {
+                try {
+                    serveDemand();
+                } catch (InterruptedException e) {
+                    break;
+                } catch (Exception e) {
+                    if (worker != current) break;
+                    Log.w("MicLink", "Input unavailable, waiting for fresh demand: "
+                            + e.getClass().getSimpleName());
+                }
+                if (worker != current) break;
+                try { Thread.sleep(1000); } catch (InterruptedException e) { break; }
+            }
+        } finally {
+            panel.runOnUiThread(() -> {
+                if (worker == current) worker = null;
+            });
+        }
+    }
+
+    private void serveDemand() throws Exception {
         FileDescriptor demand = null, pcm = null;
         AudioRecord recorder = null;
         try {
@@ -151,17 +178,10 @@ final class MicLink {
                 try { Os.write(pcm, data, 0, n * 4); }
                 catch (ErrnoException e) { if (e.errno != OsConstants.EAGAIN) throw e; }
             }
-        } catch (InterruptedException ignored) {
-        } catch (Exception e) {
-            Log.w("MicLink", "input unavailable", e);
         } finally {
             if (recorder != null) recorder.release();
             try { if (pcm != null) Os.close(pcm); } catch (ErrnoException ignored) {}
             try { if (demand != null) Os.close(demand); } catch (ErrnoException ignored) {}
-            Thread current = Thread.currentThread();
-            panel.runOnUiThread(() -> {
-                if (worker == current) worker = null;
-            });
         }
     }
 }

@@ -164,8 +164,9 @@ public final class SettingsActivity extends Activity {
         g = group(null);
         if (Device.current(this) == Device.PHONE) {
             row(g, getString(R.string.mic_input),
-                    getString(MicLink.enabled(this) ? R.string.mic_enabled : R.string.mic_disabled), v -> {
-                        MicLink.toggle(this, !MicLink.enabled(this));
+                    getString(!MicLink.optedIn(this) ? R.string.mic_disabled :
+                            MicLink.enabled(this) ? R.string.mic_enabled : R.string.mic_revoked), v -> {
+                        MicLink.toggle(this, !MicLink.optedIn(this));
                         go(Page.MAIN);
                     });
         }
