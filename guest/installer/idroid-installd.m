@@ -58,17 +58,6 @@ static void watchHome(void) {
   notify_register_dispatch("com.apple.springboard.finishedstartup", &token,
                            dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(int t) {
     (void)t;
-    // The Android panel is portrait. Without a motion sensor, backboardd can leave
-    // its orientation unknown and AssistiveTouch waits for nonempty screen bounds.
-    const char *orientation = "com.apple.backboardd.rawOrientation";
-    int orientationToken;
-    if (notify_register_check(orientation, &orientationToken) == NOTIFY_STATUS_OK) {
-      uint64_t state;
-      if (notify_get_state(orientationToken, &state) == NOTIFY_STATUS_OK && state == 0 &&
-          notify_set_state(orientationToken, 1 /* portrait */) == NOTIFY_STATUS_OK)
-        notify_post(orientation);
-      notify_cancel(orientationToken);
-    }
     mkdir("/private/var/idroid", 0755);
     char part[sizeof kHomeReady + 5];
     snprintf(part, sizeof part, "%s.part", kHomeReady);
@@ -138,7 +127,15 @@ static NSString* installEntry(NSString* entry, NSString** name) {
   if (apps.count != 1) return @"The IPA file does not have one app in it.";
   NSString* app = [payload stringByAppendingPathComponent:apps[0]];
   *name = [apps[0] stringByDeletingPathExtension];
-  NSDictionary* info = [NSDictionary dictionaryWithContentsOfFile:[app stringByAppendingPathComponent:@"Info.plist"]];
+  // Info.plist in either format, binary or XML (what some tools that decrypt an IPA write): the
+  // file's bytes through the parser that takes both, and its own words where it takes neither.
+  NSError* why = nil;
+  NSData* plist = [NSData dataWithContentsOfFile:[app stringByAppendingPathComponent:@"Info.plist"] options:0 error:&why];
+  NSDictionary* info = plist ? [NSPropertyListSerialization propertyListWithData:plist options:NSPropertyListImmutable
+                                                                         format:NULL error:&why] : nil;
+  if (![info isKindOfClass:NSDictionary.class])
+    return [NSString stringWithFormat:@"Its Info.plist cannot be read (%@).",
+                                      why.localizedDescription ?: @"it is not a dictionary"];
   NSString* bundleID = info[@"CFBundleIdentifier"], *exe = info[@"CFBundleExecutable"];
   if (![bundleID isKindOfClass:NSString.class] || ![exe isKindOfClass:NSString.class])
     return @"Its Info.plist has no bundle identifier or executable.";
