@@ -14,7 +14,6 @@
     <string name="nav_online">已联网</string>
     <string name="nav_limited">未验证互联网</string>
     <string name="nav_assist">iOS 辅助触控</string>
-    <string name="nav_hide">隐藏安卓悬浮按钮</string>
-    <string name="nav_restore">长按安卓桌面上的导航测试版图标，在设置中可以重新开启。</string>
     <string name="nav_enable_assist">开启 iOS 原生悬浮球</string>
+    <string name="nav_control_hint">轻点打开控制中心，长按打开通知中心</string>
 </resources>
