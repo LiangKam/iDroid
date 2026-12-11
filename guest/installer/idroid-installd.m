@@ -23,6 +23,7 @@
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <mach-o/fat.h>
 #include <mach-o/loader.h>
 #include <notify.h>
@@ -32,6 +33,7 @@
 @interface LSApplicationWorkspace : NSObject
 + (instancetype)defaultWorkspace;
 - (BOOL)_LSPrivateRebuildApplicationDatabasesForSystemApps:(BOOL)system internal:(BOOL)internal user:(BOOL)user;
+- (BOOL)openSensitiveURL:(NSURL*)url withOptions:(NSDictionary*)options;
 - (BOOL)applicationIsInstalled:(NSString*)bundleID;
 @end
 
@@ -178,6 +180,41 @@ static void scan(void) {
   }
 }
 
+// Only fixed guest Settings pages may be requested; never accept arbitrary URLs or commands.
+static void showSettings(char command) {
+  if (command=='E') {
+    void *ax=dlopen("/usr/lib/libAccessibility.dylib",RTLD_LAZY);
+    void (*enable)(Boolean)=ax?dlsym(ax,"_AXSAssistiveTouchSetEnabled"):NULL;
+    if (enable) {
+      // The bridge runs as root. Apply the preference to the mobile session as well.
+      CFStringRef domain=CFSTR("com.apple.Accessibility"), user=CFSTR("mobile");
+      for (NSString *key in @[@"AssistiveTouchEnabled", @"AssistiveTouchUIEnabled"])
+        CFPreferencesSetValue((__bridge CFStringRef)key,kCFBooleanTrue,domain,user,kCFPreferencesAnyHost);
+      CFPreferencesSynchronize(domain,user,kCFPreferencesAnyHost);
+      enable(true);
+      void (*enableUI)(Boolean)=dlsym(ax,"_AXSAssistiveTouchSetUIEnabled");
+      if(enableUI) enableUI(true);
+      CFStringRef *changed=(CFStringRef*)dlsym(ax,"kAXSAssistiveTouchEnabledNotification");
+      if(changed && *changed) CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),*changed,NULL,NULL,true);
+      return;
+    }
+    command='A'; // An older firmware may expose only the Settings pane.
+  }
+  NSString *page = command=='W' ? @"WIFI" : command=='L' ? @"Privacy&path=LOCATION" : command=='A' ? @"ACCESSIBILITY&path=TOUCH_REACHABILITY_TITLE/AIR_TOUCH_TITLE" : nil;
+  if (!page) return;
+  NSURL *url = [NSURL URLWithString:[@"prefs:root=" stringByAppendingString:page]];
+  dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices",RTLD_LAZY);
+  LSApplicationWorkspace *ws=[NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
+  BOOL ok=[ws respondsToSelector:@selector(openSensitiveURL:withOptions:)] && [ws openSensitiveURL:url withOptions:@{}];
+  if(!ok) {
+    void *framework=dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices",RTLD_LAZY);
+    Boolean (*openSettingsURL)(CFURLRef,Boolean)=framework?dlsym(framework,"SBSOpenSensitiveURLAndUnlock"):NULL;
+    if(openSettingsURL) {
+      openSettingsURL((__bridge CFURLRef)url, false);
+    }
+  }
+}
+
 int main(void) {
   @autoreleasepool {
     watchHome();  // first: SpringBoard may finish while the inbox is scanned
@@ -192,11 +229,28 @@ int main(void) {
     // Read and write: there is always a writer (this), so a read waits instead of ending.
     int fd = open(wake.fileSystemRepresentation, O_RDWR | O_CLOEXEC);
     if (fd < 0) NSLog(@"%@: %s; looking every 10 s", wake, strerror(errno));
+    // Keep control requests separate from IPA submissions to the mobile media directory.
+    const char *controls = "/private/var/idroid/quick-actions";
+    mkdir("/private/var/idroid", 0755);
+    int ctl = -1;
+    if ((mkfifo(controls, 0600) == 0 || errno == EEXIST) &&
+        lstat(controls, &st) == 0 && S_ISFIFO(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 0077))
+      ctl = open(controls, O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+    struct pollfd watch[] = {{fd, POLLIN, 0}, {ctl, POLLIN, 0}};
+    scan();
     while (true) {
-      scan();
       char buf[64];
-      if (fd < 0) sleep(10);
-      else if (read(fd, buf, sizeof buf) < 0 && errno != EINTR) return 1;  // launchd starts it again
+      int ready = poll(watch, 2, fd < 0 ? 10000 : -1);
+      if (ready < 0) { if (errno == EINTR) continue; return 1; }
+      if (!ready || (watch[0].revents & POLLIN)) {
+        if (fd >= 0 && read(fd, buf, sizeof buf) < 0 && errno != EINTR) return 1;
+        @autoreleasepool { scan(); }
+      }
+      if (watch[1].revents & POLLIN) {
+        ssize_t count = read(ctl, buf, sizeof buf);
+        if (count < 0 && errno != EINTR) return 1;
+        for (ssize_t i = 0; i < count; ++i) @autoreleasepool { showSettings(buf[i]); }
+      }
     }
   }
 }
