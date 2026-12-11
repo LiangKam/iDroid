@@ -17,6 +17,20 @@ final class PhoneDisplay {
         height = 2 * Math.round(points * 422f / 390f) * scale;
     }
 
+    String spec() { return mode() + "@" + scale; }
+
+    PhoneDisplay effective(java.util.List<String> args) {
+        int i = args.lastIndexOf("--phone-display");
+        if (i < 0) return standard() ? null : this;
+        if (i + 1 < args.size()) {
+            for (int w : WIDTHS) for (int s = 2; s <= 3; s++) {
+                PhoneDisplay candidate = new PhoneDisplay(w, s);
+                if (candidate.spec().equals(args.get(i + 1))) return candidate;
+            }
+        }
+        throw new IllegalArgumentException("Invalid --phone-display");
+    }
+
     boolean standard() { return points == 390 && scale == 3; }
     String mode() { return width + "x" + height; }
 }

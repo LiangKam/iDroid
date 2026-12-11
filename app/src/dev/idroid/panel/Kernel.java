@@ -71,11 +71,17 @@ final class Kernel {
         boolean phone = Device.current(c) == Device.PHONE;
         android.content.SharedPreferences prefs = c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE);
         PhoneDisplay display = new PhoneDisplay(prefs.getInt(PhoneDisplay.WIDTH, 390), prefs.getInt(PhoneDisplay.SCALE, 3));
-        if (phone && !display.standard()) {
-            cmd.add("--phone-display");
-            cmd.add(display.mode() + "@" + display.scale);
+        try {
+            display = phone ? display.effective(extra) : null;
+        } catch (IllegalArgumentException e) {
+            Log.e(TAG, "Invalid phone display option", e);
+            return State.FAILED;
         }
-        java.util.List<String> gpu = Gpu.start(c, home, phone && !display.standard() ? display : null);
+        if (display != null && !extra.contains("--phone-display")) {
+            cmd.add("--phone-display");
+            cmd.add(display.spec());
+        }
+        java.util.List<String> gpu = Gpu.start(c, home, display);
         cmd.addAll(gpu);
         if (phone && gpu.isEmpty()) {
             // Drawn on the CPU, going Home from an app can abort backboardd ("found !=
