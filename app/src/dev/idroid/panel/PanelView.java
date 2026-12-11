@@ -661,7 +661,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             if (pointerOfFinger[f] == pointerId) return f;
         if (assign)
             for (int f = 0; f < MAX_FINGERS; ++f)
-                if (pointerOfFinger[f] < 0) {
+                if (pointerOfFinger[f] == -1) {
                     pointerOfFinger[f] = pointerId;
                     return f;
                 }
@@ -778,6 +778,33 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                     backFinger = -1;
                 }
             }, s * BACK_END_STEP_MS);
+        }
+    }
+
+    // 浮钮从客体边缘发送滑动，避免与 Android 的系统导航争抢触点。
+    void quickSwipe(boolean home) {
+        if (!showsIos() || backHeld()) return;
+        for (int id : pointerOfFinger) if (id != -1) return;
+        int f = fingerOf(SYNTHETIC, true);
+        if (f < 0) return;
+        backFinger = f;
+        backEnding = true;
+        float startX = home ? .5f : 0f, startY = home ? .995f : .5f;
+        link.touch(0, f, PanelLink.DOWN, startX, startY);
+        for (int i = 1; i <= 12; i++) {
+            final int step = i;
+            postDelayed(() -> {
+                if (backFinger != f || !backHeld()) return;
+                float t = step / 12f;
+                float x = home ? startX : .66f * t;
+                float y = home ? startY + (.35f - startY) * t : startY;
+                link.touch(0, f, PanelLink.MOVE, x, y);
+                if (step == 12) {
+                    link.touch(0, f, PanelLink.UP, x, y);
+                    pointerOfFinger[f] = -1;
+                    backFinger = -1;
+                }
+            }, i * 16L);
         }
     }
 

@@ -145,6 +145,15 @@ public final class SettingsActivity extends Activity {
             String detail = d.system + " " + d.version + (now ? " · " + getString(R.string.settings_device_current) : "");
             row(g, d.name, detail, v -> { if (!now) switchTo(d); });
         }
+        if (Device.current(this) != Device.WATCH) {
+            android.widget.Switch toggle = new android.widget.Switch(this);
+            toggle.setText(R.string.quick_actions);
+            toggle.setPadding(dp(16), dp(12), dp(16), dp(12));
+            toggle.setChecked(QuickButton.visible(this));
+            toggle.setOnCheckedChangeListener((button, on) ->
+                    QuickButton.prefs(this).edit().putBoolean("show-floating-navigation", on).apply());
+            group(null).addView(toggle);
+        }
         if (Device.current(this) == Device.WATCH) {
             // On a wrist by default: a watch on its charger shows Nightstand mode when left alone.
             boolean on = BatteryLink.watchOnCharger(this);

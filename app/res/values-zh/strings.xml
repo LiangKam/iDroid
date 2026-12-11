@@ -168,4 +168,7 @@
     <string name="update_available">有新版本 %1$s</string>
     <string name="update_failed">检查失败：%1$s</string>
 
+    <string name="quick_actions">悬浮导航按钮</string>
+    <string name="quick_home">回到 iOS 主屏幕</string>
+    <string name="quick_back">返回上一页</string>
 </resources>

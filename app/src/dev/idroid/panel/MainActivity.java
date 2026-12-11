@@ -33,6 +33,7 @@ public final class MainActivity extends Activity {
     private float sentVolume = -1;   // what the phone last told iOS
     private volatile long guestAt;   // when iOS's last came
     private PanelView panel;
+    private QuickButton quickButton;
     private HomeReady homeReady;
     private boolean watch;
     private Thread bootWatch;  // the boot's end, if this app process started it (watchBoot)
@@ -77,7 +78,18 @@ public final class MainActivity extends Activity {
         watch = Device.current(this) == Device.WATCH;
         // The watch's system has no daemon of ours to say its face is up (PanelView waits instead).
         if (!watch) homeReady = new HomeReady(this, panel);
-        if (watch) setContentView(withWatchCase(panel)); else setContentView(panel);
+        if (watch) setContentView(withWatchCase(panel));
+        else {
+            android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+            root.addView(panel);
+            quickButton = new QuickButton(root, anchor -> {
+                android.widget.PopupMenu menu = new android.widget.PopupMenu(this, anchor);
+                menu.getMenu().add(R.string.quick_home).setOnMenuItemClickListener(item -> { panel.quickSwipe(true); return true; });
+                menu.getMenu().add(R.string.quick_back).setOnMenuItemClickListener(item -> { panel.quickSwipe(false); return true; });
+                menu.show();
+            });
+            setContentView(root);
+        }
         if (Build.VERSION.SDK_INT >= 30) installImmersiveInsetsListener();
         applyImmersiveMode();
         if (Build.VERSION.SDK_INT >= 34) followBackGestures();
@@ -239,6 +251,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (quickButton != null) quickButton.setActive(QuickButton.visible(this));
         applyImmersiveMode();
     }
 
@@ -246,6 +259,7 @@ public final class MainActivity extends Activity {
     protected void onPause() {
         View decor = getWindow().peekDecorView();
         if (decor != null) decor.removeCallbacks(reapplyImmersive);
+        if (quickButton != null) quickButton.setActive(false);
         super.onPause();
     }
 

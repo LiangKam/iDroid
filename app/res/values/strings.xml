@@ -171,4 +171,7 @@
     <string name="update_available">Version %1$s is available</string>
     <string name="update_failed">Could not check: %1$s</string>
 
+    <string name="quick_actions">Floating navigation button</string>
+    <string name="quick_home">Home Screen</string>
+    <string name="quick_back">Back</string>
 </resources>
