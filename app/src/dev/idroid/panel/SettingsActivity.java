@@ -162,12 +162,14 @@ public final class SettingsActivity extends Activity {
                     getString(on ? R.string.settings_watch_charger_on : R.string.settings_watch_charger_off),
                     v -> { BatteryLink.setWatchOnCharger(this, !on); go(Page.MAIN); });
         }
-        g = group(null);
-        android.widget.SeekBar brightness = WindowBrightness.slider(this, null);
-        row(g, getString(R.string.panel_brightness), getString(R.string.panel_brightness_reset), v -> {
-            WindowBrightness.reset(this, null);
-            brightness.setProgress(WindowBrightness.systemLevel(this));
-        });
+        g = group(getString(R.string.panel_brightness));
+        android.widget.SeekBar brightness = new android.widget.SeekBar(this);
+        android.widget.Switch follow = WindowBrightness.controls(this, null, brightness);
+        follow.setTextColor(Color.WHITE);
+        follow.setPadding(dp(16), 0, dp(16), 0);
+        follow.setMinHeight(dp(48));
+        brightness.setMinimumHeight(dp(48));
+        g.addView(follow);
         g.addView(brightness);
         g = group(null);
         if (Device.current(this) == Device.PHONE)

@@ -266,6 +266,7 @@ public final class MainActivity extends Activity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
+            WindowBrightness.apply(this);
             applyImmersiveMode();
         } else {
             View decor = getWindow().peekDecorView();

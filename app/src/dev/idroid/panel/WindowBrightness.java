@@ -6,10 +6,13 @@ import android.content.SharedPreferences;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.SeekBar;
+import android.widget.Switch;
 
 /** Overrides only the panel's own window. No WRITE_SETTINGS or global changes. */
 final class WindowBrightness {
     private static final String KEY = "windowBrightness";
+
+    private static final String FOLLOW = "windowBrightnessFollowSystem";
 
     private static SharedPreferences prefs(Activity a) {
         return a.getSharedPreferences("panel", Activity.MODE_PRIVATE);
@@ -17,42 +20,61 @@ final class WindowBrightness {
 
     private static void set(Window w, int value) {
         WindowManager.LayoutParams p = w.getAttributes();
-        p.screenBrightness = value < 0 ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        float level = value < 0 ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                 : Math.max(.04f, value / 100f);
+        if (p.screenBrightness == level) return;
+        p.screenBrightness = level;
         w.setAttributes(p);
     }
 
+    private static boolean followsSystem(SharedPreferences prefs) {
+        // 兼容旧版仅保存自定义亮度的配置。
+        return prefs.getBoolean(FOLLOW, !prefs.contains(KEY));
+    }
+
     static void apply(Activity a) {
-        set(a.getWindow(), prefs(a).getInt(KEY, -1));
+        SharedPreferences p = prefs(a);
+        set(a.getWindow(), followsSystem(p) ? -1 : p.getInt(KEY, 50));
     }
 
-    static void reset(Activity a, Window overlay) {
-        prefs(a).edit().remove(KEY).apply();
-        set(a.getWindow(), -1);
-        if (overlay != null) set(overlay, -1);
-    }
-
-    static int systemLevel(Activity a) {
-        int level = android.provider.Settings.System.getInt(a.getContentResolver(),
-                android.provider.Settings.System.SCREEN_BRIGHTNESS, 128);
-        return Math.max(0, Math.min(100, Math.round(level * 100f / 255)));
-    }
-
-    static SeekBar slider(Activity a, Window overlay) {
-        SeekBar bar = new SeekBar(a);
+    static Switch controls(Activity a, Window overlay, SeekBar bar) {
+        SharedPreferences p = prefs(a);
         bar.setContentDescription(a.getString(R.string.panel_brightness));
         bar.setMax(100);
-        bar.setProgress(prefs(a).getInt(KEY, systemLevel(a)));
+        Switch follow = new Switch(bar.getContext()) {
+            @Override
+            public void onWindowFocusChanged(boolean focused) {
+                super.onWindowFocusChanged(focused);
+                if (focused) refresh(a, overlay, this, bar);
+            }
+        };
+        follow.setText(R.string.panel_brightness_follow);
+        follow.setOnClickListener(v -> {
+            p.edit().putBoolean(FOLLOW, follow.isChecked()).apply();
+            refresh(a, overlay, follow, bar);
+        });
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar view, int value, boolean user) {
-                if (!user) return;
+                if (!user || followsSystem(p)) return;
+                p.edit().putInt(KEY, value).apply();
                 set(a.getWindow(), value);
                 if (overlay != null) set(overlay, value);
-                prefs(a).edit().putInt(KEY, value).apply();
             }
             public void onStartTrackingTouch(SeekBar view) {}
             public void onStopTrackingTouch(SeekBar view) {}
         });
-        return bar;
+        refresh(a, overlay, follow, bar);
+        return follow;
+    }
+
+    private static void refresh(Activity a, Window overlay, Switch follow, SeekBar bar) {
+        SharedPreferences p = prefs(a);
+        boolean system = followsSystem(p);
+        int custom = p.getInt(KEY, 50);
+        follow.setChecked(system);
+        bar.setEnabled(!system);
+        bar.setProgress(custom);
+        set(a.getWindow(), system ? -1 : custom);
+        if (overlay != null) set(overlay, system ? -1 : custom);
     }
 }
