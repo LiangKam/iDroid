@@ -69,7 +69,13 @@ final class Kernel {
         GuestFiles.install(c, new File(home, "root"));  // the speaker's driver, the app installer, an 8-bit framebuffer
         // Hardware rendering, where the GPU's host starts.
         boolean phone = Device.current(c) == Device.PHONE;
-        java.util.List<String> gpu = Gpu.start(c, home);
+        android.content.SharedPreferences prefs = c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE);
+        PhoneDisplay display = new PhoneDisplay(prefs.getInt(PhoneDisplay.WIDTH, 390), prefs.getInt(PhoneDisplay.SCALE, 3));
+        if (phone && !display.standard()) {
+            cmd.add("--phone-display");
+            cmd.add(display.mode() + "@" + display.scale);
+        }
+        java.util.List<String> gpu = Gpu.start(c, home, phone && !display.standard() ? display : null);
         cmd.addAll(gpu);
         if (phone && gpu.isEmpty()) {
             // Drawn on the CPU, going Home from an app can abort backboardd ("found !=
