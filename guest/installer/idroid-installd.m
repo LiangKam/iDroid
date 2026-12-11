@@ -184,7 +184,7 @@ static void navResult(NSString *result) {
   [result writeToFile:@"/private/var/idroid/nav-result" atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 static void showSettings(char command) {
-  NSString *page = command=='W' ? @"WIFI" : command=='L' ? @"Privacy&path=LOCATION" : command=='S' ? @"Sounds" : nil;
+  NSString *page = command=='W' ? @"WIFI" : command=='L' ? @"Privacy&path=LOCATION" : command=='S' ? @"Sounds" : command=='A' ? @"ACCESSIBILITY&path=TOUCH_REACHABILITY_TITLE/AIR_TOUCH_TITLE" : nil;
   if (!page) return;
   NSURL *url = [NSURL URLWithString:[@"prefs:root=" stringByAppendingString:page]];
   navResult([@"opening " stringByAppendingString:page]);

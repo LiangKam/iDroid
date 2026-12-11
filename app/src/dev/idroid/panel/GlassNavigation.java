@@ -78,7 +78,9 @@ final class GlassNavigation {
             button(r,R.drawable.nav_wifi,R.string.nav_wifi,()->guestPage('W'),true);
             button(r,R.drawable.nav_location,R.string.nav_location,()->guestPage('L'),true);
             button(r,R.drawable.nav_switch,R.string.nav_switch,()->launch(new Intent(a,SettingsActivity.class)),true);
-            LinearLayout gestures=row(box);gestureButton(gestures,R.drawable.nav_down,R.string.nav_notifications,PanelView.Gesture.NOTIFICATIONS);
+            LinearLayout gestures=row(box);
+            button(gestures,R.drawable.nav_assist,R.string.nav_assist,()->guestPage('A'),true);
+            gestureButton(gestures,R.drawable.nav_down,R.string.nav_notifications,PanelView.Gesture.NOTIFICATIONS);
             View line=new View(a);line.setBackgroundColor(0x55ffffff);box.addView(line,-1,dp(1));
             HoldPower power=new HoldPower();box.addView(power,dp(54),dp(54));
         }
