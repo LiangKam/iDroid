@@ -23,7 +23,6 @@
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <mach-o/fat.h>
 #include <mach-o/loader.h>
 #include <notify.h>
@@ -35,6 +34,12 @@
 - (BOOL)_LSPrivateRebuildApplicationDatabasesForSystemApps:(BOOL)system internal:(BOOL)internal user:(BOOL)user;
 - (BOOL)openSensitiveURL:(NSURL*)url withOptions:(NSDictionary*)options;
 - (BOOL)applicationIsInstalled:(NSString*)bundleID;
+@end
+
+@interface IDroidAXServer : NSObject
++ (instancetype)server;
+- (BOOL)showControlCenter:(BOOL)show;
+- (BOOL)showNotificationCenter:(BOOL)show;
 @end
 
 @interface MCMContainer : NSObject
@@ -180,8 +185,22 @@ static void scan(void) {
   }
 }
 
-// Only fixed guest Settings pages may be requested; never accept arbitrary URLs or commands.
-static void showSettings(char command) {
+// Only fixed actions and Settings pages are accepted.
+static void runAction(char command) {
+  if (command == 'C' || command == 'N') {
+    // SpringBoard presents these in the current interface orientation, without touching the app.
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      dlopen("/System/Library/PrivateFrameworks/AccessibilityUtilities.framework/AccessibilityUtilities", RTLD_LAZY);
+    });
+    Class cls = NSClassFromString(@"AXSpringBoardServer");
+    IDroidAXServer *server = [cls respondsToSelector:@selector(server)] ? [cls server] : nil;
+    BOOL ok = command == 'C'
+        ? ([server respondsToSelector:@selector(showControlCenter:)] && [server showControlCenter:YES])
+        : ([server respondsToSelector:@selector(showNotificationCenter:)] && [server showNotificationCenter:YES]);
+    if (!ok) alert(@"Guest quick actions", @"SpringBoard could not open the requested center.");
+    return;
+  }
   if (command=='E') {
     void *ax=dlopen("/usr/lib/libAccessibility.dylib",RTLD_LAZY);
     void (*enable)(Boolean)=ax?dlsym(ax,"_AXSAssistiveTouchSetEnabled"):NULL;
@@ -215,8 +234,30 @@ static void showSettings(char command) {
   }
 }
 
+// A blocking reader in its own queue leaves the IPA inbox available during every request.
+static void watchControls(void) {
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    for (;;) {
+      int fd = open("/dev/idroid-quick-actions", O_RDONLY | O_CLOEXEC);
+      if (fd < 0) {
+        if (errno == EINTR) continue;
+        NSLog(@"guest quick actions unavailable: %s", strerror(errno));
+        return;
+      }
+      char commands[64];
+      ssize_t count;
+      do {
+        count = read(fd, commands, sizeof commands);
+        for (ssize_t i = 0; i < count; ++i) @autoreleasepool { runAction(commands[i]); }
+      } while (count > 0 || (count < 0 && errno == EINTR));
+      close(fd);
+    }
+  });
+}
+
 int main(void) {
   @autoreleasepool {
+    watchControls();
     watchHome();  // first: SpringBoard may finish while the inbox is scanned
     dlopen("/System/Library/PrivateFrameworks/MobileContainerManager.framework/MobileContainerManager", RTLD_NOW);
     [NSFileManager.defaultManager createDirectoryAtPath:kInbox withIntermediateDirectories:YES attributes:nil error:nil];
@@ -229,28 +270,11 @@ int main(void) {
     // Read and write: there is always a writer (this), so a read waits instead of ending.
     int fd = open(wake.fileSystemRepresentation, O_RDWR | O_CLOEXEC);
     if (fd < 0) NSLog(@"%@: %s; looking every 10 s", wake, strerror(errno));
-    // Keep control requests separate from IPA submissions to the mobile media directory.
-    const char *controls = "/private/var/idroid/quick-actions";
-    mkdir("/private/var/idroid", 0755);
-    int ctl = -1;
-    if ((mkfifo(controls, 0600) == 0 || errno == EEXIST) &&
-        lstat(controls, &st) == 0 && S_ISFIFO(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 0077))
-      ctl = open(controls, O_RDWR | O_CLOEXEC | O_NOFOLLOW);
-    struct pollfd watch[] = {{fd, POLLIN, 0}, {ctl, POLLIN, 0}};
-    scan();
     while (true) {
+      scan();
       char buf[64];
-      int ready = poll(watch, 2, fd < 0 ? 10000 : -1);
-      if (ready < 0) { if (errno == EINTR) continue; return 1; }
-      if (!ready || (watch[0].revents & POLLIN)) {
-        if (fd >= 0 && read(fd, buf, sizeof buf) < 0 && errno != EINTR) return 1;
-        @autoreleasepool { scan(); }
-      }
-      if (watch[1].revents & POLLIN) {
-        ssize_t count = read(ctl, buf, sizeof buf);
-        if (count < 0 && errno != EINTR) return 1;
-        for (ssize_t i = 0; i < count; ++i) @autoreleasepool { showSettings(buf[i]); }
-      }
+      if (fd < 0) sleep(10);
+      else if (read(fd, buf, sizeof buf) < 0 && errno != EINTR) return 1;  // launchd starts it again
     }
   }
 }

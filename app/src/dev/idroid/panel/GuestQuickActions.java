@@ -28,13 +28,11 @@ import android.widget.Toast;
 final class GuestQuickActions {
     static final String ACTION = "dev.idroid.panel.GUEST_QUICK_ACTIONS";
     private final MainActivity activity;
-    private final PanelView panel;
     private Dialog dialog;
     private boolean restarting;
 
-    GuestQuickActions(MainActivity activity, PanelView panel) {
+    GuestQuickActions(MainActivity activity) {
         this.activity = activity;
-        this.panel = panel;
     }
 
     void close() {
@@ -84,11 +82,7 @@ final class GuestQuickActions {
     }
 
     private void guest(char command) {
-        if (!Installer.settings(activity, (byte)command)) unavailable();
-    }
-
-    private void pull(boolean right) {
-        if (!panel.pullFromTop(right)) unavailable();
+        if (!Installer.quickAction(activity, (byte)command)) unavailable();
     }
 
     private String network() {
@@ -124,9 +118,9 @@ final class GuestQuickActions {
         dialog.setOnDismissListener(d -> net.removeCallbacks(refresh));
         LinearLayout top = row(box);
         button(top, R.drawable.nav_assist, R.string.nav_enable_assist, () -> guest('E'));
-        ImageButton control = button(top, R.drawable.nav_control, R.string.nav_control, () -> pull(true));
+        ImageButton control = button(top, R.drawable.nav_control, R.string.nav_control, () -> guest('C'));
         control.setContentDescription(activity.getString(R.string.nav_control_hint));
-        control.setOnLongClickListener(v -> { close(); pull(false); return true; });
+        control.setOnLongClickListener(v -> { close(); guest('N'); return true; });
         LinearLayout middle = row(box);
         button(middle, R.drawable.nav_wifi, R.string.nav_wifi, () -> guest('W'));
         button(middle, R.drawable.nav_location, R.string.nav_location, () -> guest('L'));
@@ -148,7 +142,7 @@ final class GuestQuickActions {
         close();
         Context app = activity.getApplicationContext();
         new Thread(() -> {
-            Kernel.switchTo(app, Device.PHONE);
+            Kernel.restartPhone(app);
             activity.runOnUiThread(() -> {
                 if (!activity.isFinishing() && !activity.isDestroyed()) activity.recreate();
             });

@@ -789,36 +789,6 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
     }
 
-    /** Pull from a top corner without handing the touch to Android's status bar. */
-    boolean pullFromTop(boolean right) {
-        if (!showsIos() || backHeld()) return false;
-        for (int id : pointerOfFinger) if (id != -1) return false;
-        final int f = fingerOf(SYNTHETIC, true);
-        if (f < 0) return false;
-        final PanelLink target = link;
-        final float x = right ? .91f : .09f;
-        backFinger = f;
-        backEnding = true;
-        fingerX[f] = x;
-        fingerY[f] = .002f;
-        target.touch(0, f, PanelLink.DOWN, x, fingerY[f]);
-        for (int i = 1; i <= 16; ++i) {
-            final int step = i;
-            postDelayed(() -> {
-                if (link != target || backFinger != f || !backHeld()) return;
-                float y = .002f + .798f * step / 16f;
-                fingerY[f] = y;
-                target.touch(0, f, PanelLink.MOVE, x, y);
-                if (step == 16) {
-                    target.touch(0, f, PanelLink.UP, x, y);
-                    pointerOfFinger[f] = -1;
-                    backFinger = -1;
-                }
-            }, i * 16L);
-        }
-        return true;
-    }
-
     /** iOS is on the panel, to take a back gesture. */
     boolean showsIos() {
         if (link == null || !panelOn || waking) return false;

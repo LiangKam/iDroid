@@ -142,8 +142,8 @@ final class Installer {
         signal(fifo, (byte)'\n');
     }
 
-    static boolean settings(Context c, byte page) {
-        return signal(new File(Device.PHONE.home(c), "root/private/var/idroid/quick-actions"), page);
+    static boolean quickAction(Context c, byte command) {
+        return signal(new File(Device.PHONE.home(c), "quick-actions.fifo"), command);
     }
 
     private static boolean signal(File fifo, byte command) {
