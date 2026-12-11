@@ -15,4 +15,6 @@
     <string name="nav_limited">未验证互联网</string>
     <string name="nav_sound">iOS 声音与触感</string>
     <string name="nav_assist">iOS 辅助触控</string>
+    <string name="nav_hide">隐藏安卓悬浮按钮</string>
+    <string name="nav_restore">长按安卓桌面上的导航测试版图标，在设置中可以重新开启。</string>
 </resources>

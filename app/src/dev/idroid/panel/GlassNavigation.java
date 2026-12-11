@@ -81,6 +81,11 @@ final class GlassNavigation {
             LinearLayout gestures=row(box);
             button(gestures,R.drawable.nav_assist,R.string.nav_assist,()->guestPage('A'),true);
             gestureButton(gestures,R.drawable.nav_down,R.string.nav_notifications,PanelView.Gesture.NOTIFICATIONS);
+            button(gestures,R.drawable.nav_hide,R.string.nav_hide,()->{
+                close();QuickButton.prefs(a).edit().putBoolean("show-floating-navigation",false).apply();
+                ((QuickButton)anchor).setActive(false);
+                Toast.makeText(a,R.string.nav_restore,Toast.LENGTH_LONG).show();
+            },false);
             View line=new View(a);line.setBackgroundColor(0x55ffffff);box.addView(line,-1,dp(1));
             HoldPower power=new HoldPower();box.addView(power,dp(54),dp(54));
         }
