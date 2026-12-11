@@ -12,9 +12,18 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v7
-      - run: scripts/build-audio.sh
+      - run: |
+          for uid in DigitalMic AOP Microphone "Built-In Microphone" "Digital Mic" "BuiltInMic" "AudioInput"; do
+            sed "s/CFSTR(\"DigitalMic\")/CFSTR(\"$uid\")/" guest/audio/idroid_audio.c > /tmp/mic.c
+            cp guest/audio/idroid_audio.c /tmp/base.c
+            cp /tmp/mic.c guest/audio/idroid_audio.c
+            scripts/build-audio.sh
+            mkdir -p "build/mic/$uid"
+            cp build/guest-audio/iDroidAudio.driver/iDroidAudio "build/mic/$uid/"
+            cp /tmp/base.c guest/audio/idroid_audio.c
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: mic-driver
-          path: build/guest-audio
+          path: build/mic
           retention-days: 2

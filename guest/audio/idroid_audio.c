@@ -34,9 +34,10 @@
 #include <string.h>
 #include <unistd.h>
 
-enum { kObjPlugIn = kAudioObjectPlugInObject, kObjDevice = 2, kObjStream = 3, kObjActuator, kObjActuatorStream, kObjMic };
-enum { kSpeaker, kActuator, kDeviceCount };  // the devices, as the arrays below have them
+enum { kObjPlugIn = kAudioObjectPlugInObject, kObjDevice = 2, kObjStream = 3, kObjActuator, kObjActuatorStream, kObjMic, kObjInput };
+enum { kSpeaker, kActuator, kInput, kDeviceCount };  // the devices, as the arrays below have them
 
+#define kMicUID CFSTR("DigitalMic")
 #define kDeviceUID CFSTR("Speaker")
 #define kActuatorUID CFSTR("Actuator")
 #define kSampleRate 48000.0
@@ -239,15 +240,16 @@ static OSStatus put_array(const void* items, UInt32 count, UInt32 item_size, UIn
 static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress* a, UInt32 qualifierSize,
                          const void* qualifier, UInt32 inSize, UInt32* outSize, void* out) {
   const bool output_side = a->mScope == kAudioObjectPropertyScopeGlobal || a->mScope == kAudioObjectPropertyScopeOutput;
-  static const AudioObjectID kDevices[kDeviceCount] = {kObjDevice, kObjActuator};
-  const int index = object == kObjActuator || object == kObjActuatorStream ? kActuator : kSpeaker;
-  const CFStringRef uid = index == kActuator ? kActuatorUID : kDeviceUID;
+  static const AudioObjectID kDevices[kDeviceCount] = {kObjDevice, kObjActuator, kObjInput};
+  const int index = object == kObjInput || object == kObjMic ? kInput : object == kObjActuator || object == kObjActuatorStream ? kActuator : kSpeaker;
+  const CFStringRef uid = index == kInput ? kMicUID : index == kActuator ? kActuatorUID : kDeviceUID;
   const AudioStreamBasicDescription* format = index == kActuator ? &kActuatorFormat : &kFormat;
   const UInt32 channels = format->mChannelsPerFrame;
-  const AudioObjectID device[1] = {index == kActuator ? kObjActuator : kObjDevice};
-  const AudioObjectID stream[2] = {index == kActuator ? kObjActuatorStream : kObjStream, kObjMic};
-  const bool input = index == kSpeaker && (a->mScope == kAudioObjectPropertyScopeInput ||
+  const AudioObjectID device[1] = {kDevices[index]};
+  const AudioObjectID stream[1] = {index == kInput ? kObjMic : index == kActuator ? kObjActuatorStream : kObjStream};
+  const bool input = index == kInput && (a->mScope == kAudioObjectPropertyScopeInput ||
                                            a->mScope == kAudioObjectPropertyScopeGlobal);
+  const bool present = index == kInput ? input : output_side;
   switch (object) {
     case kObjPlugIn:
       switch (a->mSelector) {
@@ -265,11 +267,13 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
           AudioObjectID found = kAudioObjectUnknown;
           if (wanted && CFEqual(wanted, kDeviceUID)) found = kObjDevice;
           if (wanted && CFEqual(wanted, kActuatorUID)) found = kObjActuator;
+          if (wanted && CFEqual(wanted, kMicUID)) found = kObjInput;
           PUT(AudioObjectID, found);
         }
         case kAudioPlugInPropertyResourceBundle: PUT(CFStringRef, CFSTR(""));
       }
       break;
+    case kObjInput:
     case kObjDevice:
     case kObjActuator:
       switch (a->mSelector) {
@@ -292,11 +296,11 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
         }
         case kAudioDevicePropertyDeviceCanBeDefaultDevice:
         case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice:
-          PUT(UInt32, (output_side || input) && index == kSpeaker);  // no sound on the motor
+          PUT(UInt32, present && index != kActuator);  // no sound on the motor
         case kAudioDevicePropertyLatency:
         case kAudioDevicePropertySafetyOffset: PUT(UInt32, 0);
         case kAudioObjectPropertyOwnedObjects:
-        case kAudioDevicePropertyStreams: return put_array(stream + !output_side, output_side + input, sizeof(AudioObjectID), inSize, outSize, out);
+        case kAudioDevicePropertyStreams: return put_array(stream, present, sizeof(AudioObjectID), inSize, outSize, out);
         case kAudioObjectPropertyControlList: return put_array(stream, 0, sizeof(AudioObjectID), inSize, outSize, out);
         case kAudioDevicePropertyNominalSampleRate: PUT(Float64, kSampleRate);
         case kAudioDevicePropertyAvailableNominalSampleRates: {
@@ -360,7 +364,7 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
 }
 
 static bool settable(AudioObjectID object, AudioObjectPropertySelector selector) {
-  if (object == kObjDevice || object == kObjActuator) return selector == kAudioDevicePropertyNominalSampleRate;
+  if (object == kObjInput || object == kObjDevice || object == kObjActuator) return selector == kAudioDevicePropertyNominalSampleRate;
   if (object == kObjMic || object == kObjStream || object == kObjActuatorStream)
     return selector == kAudioStreamPropertyIsActive || selector == kAudioStreamPropertyVirtualFormat ||
            selector == kAudioStreamPropertyPhysicalFormat;
@@ -510,7 +514,7 @@ static OSStatus AbortDeviceConfigurationChange(AudioServerPlugInDriverRef driver
 }
 
 static int device_index(AudioObjectID device) {
-  return device == kObjDevice ? kSpeaker : device == kObjActuator ? kActuator : -1;
+  return device == kObjInput ? kInput : device == kObjDevice ? kSpeaker : device == kObjActuator ? kActuator : -1;
 }
 
 static OSStatus StartIO(AudioServerPlugInDriverRef driver, AudioObjectID device, UInt32 client) {
@@ -564,7 +568,7 @@ static OSStatus GetZeroTimeStamp(AudioServerPlugInDriverRef driver, AudioObjectI
 static OSStatus WillDoIOOperation(AudioServerPlugInDriverRef driver, AudioObjectID device, UInt32 client,
                                   UInt32 operation, Boolean* outWillDo, Boolean* outWillDoInPlace) {
   *outWillDo = operation == kAudioServerPlugInIOOperationWriteMix ||
-               (device == kObjDevice && operation == kAudioServerPlugInIOOperationReadInput);
+               (device == kObjInput && operation == kAudioServerPlugInIOOperationReadInput);
   *outWillDoInPlace = true;
   return kAudioHardwareNoError;
 }
