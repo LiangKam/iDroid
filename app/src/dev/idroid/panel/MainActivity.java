@@ -299,7 +299,9 @@ public final class MainActivity extends Activity {
         panel.screen(bounds);
         if (!bounds.isEmpty()) {
             int[] xy = new int[2];
-            panel.getLocationInWindow(xy);
+            // Android 14+ adds the task offset when translating the source hint.
+            if (Build.VERSION.SDK_INT >= 34) panel.getLocationInWindow(xy);
+            else panel.getLocationOnScreen(xy);
             bounds.offset(xy[0], xy[1]);
             android.graphics.Rect source = new android.graphics.Rect();
             bounds.round(source);
