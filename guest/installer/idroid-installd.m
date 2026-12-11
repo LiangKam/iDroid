@@ -222,7 +222,10 @@ static void showSettings(char command) {
   }
 }
 
+#include "clipboard.h"
+
 int main(void) {
+  startClipboard();
   @autoreleasepool {
     watchHome();  // first: SpringBoard may finish while the inbox is scanned
     dlopen("/System/Library/PrivateFrameworks/MobileContainerManager.framework/MobileContainerManager", RTLD_NOW);
