@@ -76,6 +76,12 @@ public final class SettingsActivity extends Activity {
     private boolean checking, collecting;
 
     @Override
+    protected void onActivityResult(int request, int result, android.content.Intent data) {
+        super.onActivityResult(request, result, data);
+        InstallActivity.picked(this, request, result, data);
+    }
+
+    @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         LinearLayout root = new LinearLayout(this);
@@ -166,7 +172,10 @@ public final class SettingsActivity extends Activity {
     private void main() {
         title.setText(R.string.settings_title);
         LinearLayout g = group(null);
-        if (Device.current(this) == Device.PHONE) resDetail = row(g, getString(R.string.settings_res), resDetailText(), v -> chooseResolution());
+        if (Device.current(this) == Device.PHONE) {
+            resDetail = row(g, getString(R.string.settings_res), resDetailText(), v -> chooseResolution());
+            row(g, getString(R.string.ipa_pick), getString(R.string.ipa_pick_detail), v -> InstallActivity.pick(this));
+        }
         g = group(null);
         updateDetail = row(g, getString(R.string.settings_update), getString(R.string.settings_version, version()), v -> checkUpdate());
         if (checking) updateDetail.setText(R.string.update_checking);

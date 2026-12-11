@@ -16,4 +16,9 @@
     <string name="nav_assist">iOS 辅助触控</string>
     <string name="nav_enable_assist">开启 iOS 原生悬浮球</string>
     <string name="nav_control_hint">轻点打开控制中心，长按打开通知中心</string>
+    <string name="ipa_pick">安装 IPA</string>
+    <string name="ipa_pick_detail">从安卓本地选择 .ipa 文件并安装到 iOS</string>
+    <string name="ipa_no_picker">无法打开系统文件选择器</string>
+    <string name="ipa_invalid_selection">无法读取所选文件，请重新选择本地 IPA 文件</string>
+    <string name="ipa_queued">已交给 iOS 安装</string>
 </resources>

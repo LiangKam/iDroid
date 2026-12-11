@@ -100,6 +100,8 @@ final class Installer {
             return;
         }
         wake(new File(inbox, ".wake"));
+        new Handler(Looper.getMainLooper()).post(() ->
+                Toast.makeText(c, R.string.ipa_queued, Toast.LENGTH_SHORT).show());
     }
 
     /** Payload/ of the IPA into `to`. 0: done; -1: not a ZIP archive; 1: no Payload/ in it. */

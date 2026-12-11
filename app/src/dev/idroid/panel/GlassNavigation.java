@@ -83,6 +83,21 @@ final class GlassNavigation {
             r=row(box);
             button(r,R.drawable.nav_wifi,R.string.nav_wifi,()->guestPage('W'),true);
             button(r,R.drawable.nav_location,R.string.nav_location,()->guestPage('L'),true);
+            Button ipa = new Button(a);
+            ipa.setText("IPA");
+            ipa.setTextSize(15);
+            ipa.setTextColor(Color.WHITE);
+            ipa.setAllCaps(false);
+            ipa.setContentDescription(a.getString(R.string.ipa_pick));
+            ipa.setTooltipText(a.getString(R.string.ipa_pick));
+            ipa.setBackground(new RippleDrawable(ColorStateList.valueOf(0x66ffffff),
+                    glass(17,0x558f99a8,0x50293442),glass(17,-1,-1)));
+            ipa.setCompoundDrawablesWithIntrinsicBounds(R.drawable.nav_install,0,0,0);
+            ipa.setPadding(dp(45),0,dp(44),0);
+            LinearLayout.LayoutParams wide = tileLayout();
+            wide.width = dp(160);
+            row(box).addView(ipa, wide);
+            ipa.setOnClickListener(v -> { close(); InstallActivity.pick(a); });
             LinearLayout bottom=row(box);
             button(bottom,R.drawable.nav_switch,R.string.nav_switch,()->launch(new Intent(a,SettingsActivity.class)),true);
             bottom.addView(new HoldPower(),tileLayout());
