@@ -70,7 +70,7 @@ final class Installer {
         for (int i = 0; i < clip.getItemCount(); i++) {
             Uri u = clip.getItemAt(i).getUri();
             if (u != null) worker.execute(() -> {
-                synchronized (Volumes.class) { install(app, home, u); }
+                synchronized (Volumes.TRANSFER) { install(app, home, u); }
             });
         }
     }

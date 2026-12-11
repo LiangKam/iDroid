@@ -160,11 +160,12 @@ public final class BackupActivity extends Activity {
         progress = label(getString(R.string.backup_wait), 20);
         body.addView(new ProgressBar(this));
         new Thread(() -> {
+            boolean restored = false;
             String message = getString(R.string.backup_done);
             try {
                 // Keep the same lock order as boot recovery. Both wait off the UI thread.
                 synchronized (Kernel.class) {
-                    synchronized (Volumes.class) {
+                    synchronized (Volumes.TRANSFER) {
                         if (Device.current(this) != Device.PHONE || DownloadService.running())
                             throw new IOException(getString(R.string.settings_device_busy));
                         Kernel.offline(this);
@@ -172,16 +173,29 @@ public final class BackupActivity extends Activity {
                         if (op == SWITCH) Volumes.select(home, id);
                         else {
                             transfer(op, uri, password);
+                            restored = op == RESTORE;
                             if (op == LOAD || op == CLONE) Volumes.add(home, id);
                         }
                     }
                 }
             } catch (Exception e) { message = getString(R.string.backup_error, e.getMessage()); }
+            boolean success = restored;
             String result = message;
             runOnUiThread(() -> {
                 working = busy = false;
                 if (isFinishing() || isDestroyed()) return;
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if (getCallingActivity() != null) {
+                    if (success) {
+                        setResult(RESULT_OK);
+                        finish();
+                    } else {
+                        showMenu();
+                        new AlertDialog.Builder(this).setMessage(result)
+                                .setPositiveButton(android.R.string.ok, null).show();
+                    }
+                    return;
+                }
                 showMenu();
                 new AlertDialog.Builder(this).setMessage(result)
                         .setNegativeButton(android.R.string.cancel, null)

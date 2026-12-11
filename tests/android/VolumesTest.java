@@ -8,6 +8,16 @@ import java.nio.charset.StandardCharsets;
 
 public class VolumesTest {
     public static void main(String[] args) throws Exception {
+        File empty = Files.createTempDirectory("idroid-cold-boot").toFile();
+        synchronized (Volumes.TRANSFER) {
+            java.util.concurrent.FutureTask<Void> boot = new java.util.concurrent.FutureTask<>(() -> {
+                Volumes.recover(empty);
+                return null;
+            });
+            new Thread(boot).start();
+            boot.get(3, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        Files.delete(empty.toPath());
         for (int step = 0; step < 4; step++) {
             File home = Files.createTempDirectory("idroid-volume").toFile();
             File live = new File(home, "root/private/var"), store = Volumes.store(home);

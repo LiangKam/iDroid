@@ -11,6 +11,8 @@ import java.nio.charset.StandardCharsets;
 
 /** Inactive volumes live outside the guest root. Only the active one occupies private/var. */
 final class Volumes {
+    // Long transfers serialize with one another. Boot only takes the short journal lock.
+    static final Object TRANSFER = new Object();
     static File store(File home) { return new File(home, "profiles"); }
 
     static String name(String value) throws IOException {
@@ -57,7 +59,7 @@ final class Volumes {
         return Files.exists(f.toPath(), LinkOption.NOFOLLOW_LINKS);
     }
 
-    static void select(File home, String id) throws IOException {
+    static synchronized void select(File home, String id) throws IOException {
         File dir = store(home);
         String old = active(home);
         if (old.equals(name(id)) || !volume(new File(dir, id)) || !volume(new File(home, "root/private/var"))
