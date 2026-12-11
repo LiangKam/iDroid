@@ -16,25 +16,25 @@ count() { sort | uniq -c | sort -rn | head -n "${1:-30}"; }
 
 section "guest crashes (program, signal, pc)"
 grep -aE '^ikernel: guest .* pid [0-9]+\): signal .* pc ' "$L" |
-  sed -E 's/^ikernel: guest .+ \((.+) pid [0-9]+\): (signal [0-9]+ code [0-9]+) pc (0x[0-9a-f]+).*/\1  \2  pc \3/' | count
+  sed -E 's/^ikernel: guest (fault|breakpoint \(brk\)|illegal instruction) \((.*) pid [0-9]+\): (signal [0-9]+) code -?[0-9]+ pc (0x[0-9a-f]+|0).*/\2  \3  pc \4/' | count
 
 section "aborts with a reason (program, reason)"
 grep -aE '^ikernel: abort_with_payload' "$L" |
-  sed -E 's/^ikernel: abort_with_payload \(pid [0-9]+ ([^)]+)\) /\1  /' | cut -c1-260 | count
+  sed -E 's/^ikernel: abort_with_payload \(pid [0-9]+ (.*)\) (namespace [0-9]+ code [^:]+: )/\1  \2/' | count
 
 section "library messages (uncaught exceptions, abort text)"
-grep -aE "^  [A-Za-z0-9_.+-]+'s message: " "$L" | sed -E 's/^  //' | cut -c1-260 | count 20
+grep -aE "^  [A-Za-z0-9_.+-]+'s message: " "$L" | sed -E 's/^  //' | count 20
 
 section "host signal 9 (sender unknown)"
 grep -aE 'ended without notice: host signal 9$' "$L" |
-  sed -E 's/.*\(([^,]+), host [0-9]+\) ended without notice: (host signal [0-9]+).*/\1  \2/' | count
+  sed -E 's/^ikernel: pid [0-9]+ \((.*), host [0-9]+\) ended without notice: (host signal [0-9]+)$/\1  \2/' | count
 
 section "other host signal observations"
 grep -aE 'ended without notice: host signal' "$L" | grep -avE 'host signal 9$' |
-  sed -E 's/.*\(([^,]+), host [0-9]+\) ended without notice: (host signal [0-9]+).*/\1  \2/' | count
+  sed -E 's/^ikernel: pid [0-9]+ \((.*), host [0-9]+\) ended without notice: (host signal [0-9]+)$/\1  \2/' | count
 
 section "faults only reported (os_fault_with_payload)"
-grep -aE '^ikernel: os_fault_with_payload' "$L" | sed -E 's/^ikernel: os_fault_with_payload //' | cut -c1-200 | count 15
+grep -aE '^ikernel: os_fault_with_payload' "$L" | sed -E 's/^ikernel: os_fault_with_payload //' | count 15
 
 section "totals"
 printf 'crashes %s  aborts %s  host SIGKILL reports %s  reported faults %s\n' \
