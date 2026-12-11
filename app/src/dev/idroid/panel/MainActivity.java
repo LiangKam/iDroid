@@ -240,6 +240,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        WindowBrightness.apply(this);
         applyImmersiveMode();
     }
 
