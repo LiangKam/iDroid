@@ -83,6 +83,13 @@ final class GlassNavigation {
             r=row(box);
             button(r,R.drawable.nav_wifi,R.string.nav_wifi,()->guestPage('W'),true);
             button(r,R.drawable.nav_location,R.string.nav_location,()->guestPage('L'),true);
+            Switch mic=new Switch(new ContextThemeWrapper(a,android.R.style.Theme_Material));
+            mic.setText(R.string.mic_input);
+            mic.setTextColor(Color.WHITE);
+            mic.setTextSize(13);
+            mic.setChecked(MicLink.enabled(a));
+            mic.setOnClickListener(v->{close();MicLink.toggle(a,mic.isChecked());});
+            row(box).addView(mic,new LinearLayout.LayoutParams(dp(163),dp(44)));
             r=row(box);
             button(r,R.drawable.clip_send,R.string.clip_send,()->{GuestClipboard.copy(a,true);close();},true);
             button(r,R.drawable.clip_get,R.string.clip_get,()->{GuestClipboard.copy(a,false);close();},true);

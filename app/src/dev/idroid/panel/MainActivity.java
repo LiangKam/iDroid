@@ -24,6 +24,7 @@ public final class MainActivity extends Activity {
     private static final long IMMERSIVE_REHIDE_DELAY_MS = 2000;
 
     private PanelLink link;
+    final MicLink mic = new MicLink(this);
     private AudioLink sound;
     private CameraLink camera;
     private VolumeLink volume;          // iOS's volume, for the phone's media volume
@@ -249,6 +250,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        mic.focus(hasWindowFocus());
         WindowBrightness.apply(this);
         if (quickButton != null) quickButton.setActive(QuickButton.visible(this));
         applyImmersiveMode();
@@ -260,12 +262,14 @@ public final class MainActivity extends Activity {
         if (decor != null) decor.removeCallbacks(reapplyImmersive);
         if (navigation != null) navigation.close();
         if (quickButton != null) quickButton.setActive(false);
+        mic.focus(false);
         super.onPause();
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        mic.focus(hasFocus);
         if (hasFocus) GuestClipboard.onPanelFocus(this);
         if (hasFocus) {
             WindowBrightness.apply(this);
@@ -364,6 +368,7 @@ public final class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
+        if (request == MicLink.REQUEST) MicLink.toggle(this, results.length > 0 && results[0] == 0);
         if (request == CameraLink.REQUEST && camera != null)
             camera.permissionResult(results.length != 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
     }
