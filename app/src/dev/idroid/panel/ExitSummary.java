@@ -2,21 +2,14 @@
 
 package dev.idroid.panel;
 
-/** Treat all guest log text as private, including process names and signal details. */
+/** Only the index into exit_categories survives. Never store the original log line. */
 final class ExitSummary {
-    static String category(String line) {
-        if (line == null) return "unknown";
-        if (line.contains("guest breakpoint")) return "guest breakpoint";
-        if (line.contains("panic")) return "panic";
-        if (line.contains("abort")) return "abort";
-        if (line.contains("exits, status")) return "exit";
-        return "unknown";
-    }
-
-    static String describe(Integer status, long seconds, String line) {
-        if (status == null) return "Kernel launch failed";
-        if (status == 0) return null;
-        return "Guest exited after " + seconds + " s (status " + status + ")\n"
-                + "Last log category (may be unrelated) = " + category(line);
+    static int category(String line) {
+        if (line == null) return 0;
+        if (line.contains("guest breakpoint")) return 1;
+        if (line.contains("panic")) return 2;
+        if (line.contains("abort")) return 3;
+        if (line.contains("exits, status")) return 4;
+        return 0;
     }
 }

@@ -48,7 +48,7 @@ final class Kernel {
     static synchronized State boot(Context c) {
         if (!hasFirmware(c)) return State.NO_FIRMWARE;
         if (process != null && process.isAlive()) return State.RUNNING;
-        ExitReport.finish(c);
+        ExitReport.finish();
         panelPort = savedPort(c);  // of a system an earlier app process booted
         if (panelAnswers()) return State.RUNNING;
         synchronized (bootLock) {
@@ -103,7 +103,7 @@ final class Kernel {
             Log.i(TAG, "booted: " + ikernel);
             return State.RUNNING;
         } catch (IOException e) {
-            ExitReport.save(c, ExitSummary.describe(null, 0, null));
+            ExitReport.save(c, 0, 0, 0);
             Log.e(TAG, "cannot start ikernel", e);
             return State.FAILED;
         }
@@ -205,7 +205,7 @@ final class Kernel {
      */
     static synchronized void switchTo(Context c, Device d) {
         if (process == null) panelPort = savedPort(c);
-        ExitReport.cancel();
+        ExitReport.finish();
         killAll();
         process = null;
         // The processes are ending, not ended: until the old system's panel link is gone a
@@ -218,7 +218,7 @@ final class Kernel {
 
     /** Powers the phone off: ends every guest process. */
     static synchronized void shutdown() {
-        ExitReport.cancel();
+        ExitReport.finish();
         killAll();
         process = null;
     }

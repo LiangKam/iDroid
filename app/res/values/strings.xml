@@ -178,4 +178,7 @@
     <string name="exit_empty">No failure recorded.</string>
     <string name="exit_share">Share summary</string>
     <string name="exit_clear">Delete</string>
+    <string name="exit_launch">Kernel launch failed</string>
+    <string name="exit_status">Guest exited after %1$d s (status %2$d)\nLast log category (may be unrelated) — %3$s</string>
+    <string-array name="exit_categories"><item>unknown</item><item>guest breakpoint</item><item>panic</item><item>abort</item><item>exit</item></string-array>
 </resources>
