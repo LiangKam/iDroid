@@ -4,6 +4,17 @@ package dev.idroid.panel;
 
 public class BootStatsTest {
     public static void main(String[] args) {
+        if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--root", "dir", "--gpu", "@host")))
+            throw new AssertionError("GPU host");
+        for (String[] command : new String[][]{
+                {"ikernel", "--root", "dir", "/bin/example", "--gpu", "socket"},
+                {"ikernel", "--only", "--gpu", "--refresh", "60"},
+                {"ikernel", "--gpu-not", "camera", "--gpu-record", "file"},
+                {"ikernel", "--gpu"},
+                {"ikernel", "--gpu", ""}
+        }) {
+            if (BootStats.requestsGpu(java.util.Arrays.asList(command))) throw new AssertionError("CPU mode");
+        }
         BootStats b = new BootStats(100, 500);
         if (b.ended()) throw new AssertionError();
         BootStats failure = new BootStats(100, 0);

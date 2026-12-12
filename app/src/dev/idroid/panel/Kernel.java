@@ -91,6 +91,7 @@ final class Kernel {
             cmd.add(String.valueOf(port));
         }
         cmd.addAll(extra);
+        boolean requestsGpu = BootStats.requestsGpu(cmd);
         java.util.List<String> program = lines(new File(home, "ikernel.run"));
         if (program.isEmpty()) cmd.add("/sbin/launchd"); else cmd.addAll(program);
         try {
@@ -102,7 +103,7 @@ final class Kernel {
             synchronized (boot) {
                 boot.launched = android.os.SystemClock.elapsedRealtime();
                 boot.child = process;
-                boot.gpu = cmd.contains("--gpu");
+                boot.gpu = requestsGpu;
             }
             panelPort = port;
             savePort(c, port);

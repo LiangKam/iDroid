@@ -10,6 +10,14 @@ final class BootStats {
     boolean failed, gpu;
     Process child;
 
+    // ikernel takes option/value pairs up to the guest executable (kernel/main.cpp).
+    static boolean requestsGpu(java.util.List<String> command) {
+        for (int i = 1; i + 1 < command.size() && command.get(i).startsWith("-"); i += 2) {
+            if ("--gpu".equals(command.get(i)) && !command.get(i + 1).isEmpty()) return true;
+        }
+        return false;
+    }
+
     synchronized boolean ended() {
         return failed || (child != null && !child.isAlive());
     }
