@@ -49,6 +49,7 @@ static BOOL restoreInstall(NSString *entry, NSDictionary *journal, NSString *dir
   NSString *src = [payload stringByAppendingPathComponent:next];
   NSString *dest = [dir stringByAppendingPathComponent:next];
   NSString *original = [dir stringByAppendingPathComponent:old];
+  if (!old.length && !absent(backup)) return NO;
   if (old.length && absent(backup)) {
     // Interrupted before saving the old app, or after restoring it.
     if (!realDirectory(original)) return NO;

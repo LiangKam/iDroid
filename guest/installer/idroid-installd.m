@@ -6,7 +6,7 @@
 // /private/var/mobile/Media/iDroidInbox/NAME (as NAME.part, renamed when whole), then writes
 // a byte to the FIFO .wake there. This daemon waits on that FIFO and installs every whole
 // entry of the inbox, oldest first; also when it starts, for what came while iOS was not
-// running. An entry is gone afterwards; an app that cannot be installed is said in an alert.
+// running. The Android history reads per-job results. Legacy senders get an iOS alert.
 //
 // How an app is installed: iOS 27's LaunchServices registers apps only for installd, and
 // installd checks the signature an app came with (an IPA's own, or none, does not pass).
@@ -203,6 +203,7 @@ static BOOL processEntry(NSString *entry) {
       report(@"recovery", @"Cannot read the installation journal.");
       return NO;
     }
+    name = ident;
     report(@"restoring", nil);
     NSURL *dir = [[NSClassFromString(@"MCMAppContainer") containerWithIdentifier:ident
                         createIfNecessary:NO existed:NULL error:nil] url];
@@ -226,13 +227,19 @@ static BOOL processEntry(NSString *entry) {
     else if (![stage isEqual:@"restored"] && ![stage isEqual:@"failed"])
       stage = @"invalid";
   }
-  if (!receipt(entry, stage, why)) return NO;
+  if (!receipt(entry, stage, why)) {
+    NSLog(@"Cannot save install receipt for %@", entry.lastPathComponent);
+    return NO;
+  }
   // Retire in one rename. A crash during recursive cleanup cannot replay the job.
   NSString *trash = [kInbox stringByAppendingPathComponent:
                       [@".retired-" stringByAppendingString:NSUUID.UUID.UUIDString]];
   if (!moveAside(entry, trash)) return NO;
   [NSFileManager.defaultManager removeItemAtPath:trash error:nil];
-  if (why) alert([NSString stringWithFormat:@"Cannot install “%@”", name], why);
+  // Android already displays the result for tracked jobs. Keep the alert for legacy senders.
+  NSString *record = [@"/private/var/idroid/install-jobs" stringByAppendingPathComponent:entry.lastPathComponent];
+  if (why && !regularMarker(record))
+    alert([NSString stringWithFormat:@"Cannot install “%@”", name], why);
   return YES;
 }
 
