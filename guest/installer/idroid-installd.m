@@ -34,6 +34,7 @@
 - (BOOL)_LSPrivateRebuildApplicationDatabasesForSystemApps:(BOOL)system internal:(BOOL)internal user:(BOOL)user;
 - (BOOL)openSensitiveURL:(NSURL*)url withOptions:(NSDictionary*)options;
 - (BOOL)applicationIsInstalled:(NSString*)bundleID;
+- (BOOL)openApplicationWithBundleID:(NSString*)bundleID;
 @end
 
 @interface MCMContainer : NSObject
@@ -179,6 +180,78 @@ static void scan(void) {
   }
 }
 
+// Only list ordinary apps in the current user volume. System apps and URL schemes
+// are outside the scope of Android's pinned app shortcuts.
+static NSArray* shortcutApps(void) {
+  NSString* root = @"/private/var/containers/Bundle/Application";
+  NSFileManager* fm = NSFileManager.defaultManager;
+  NSMutableArray* apps = [NSMutableArray array];
+  for (NSString* folder in [fm contentsOfDirectoryAtPath:root error:nil]) {
+    if (![[NSUUID alloc] initWithUUIDString:folder]) continue;
+    NSString* dir = [root stringByAppendingPathComponent:folder];
+    for (NSString* name in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+      if (![name.pathExtension isEqualToString:@"app"]) continue;
+      NSString* bundle = [dir stringByAppendingPathComponent:name];
+      NSDictionary* info = [NSDictionary dictionaryWithContentsOfFile:
+          [bundle stringByAppendingPathComponent:@"Info.plist"]];
+      NSString* ident = info[@"CFBundleIdentifier"];
+      if (![ident isKindOfClass:NSString.class] || !ident.length || ident.length > 255) continue;
+      NSString* title = info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"];
+      if (![title isKindOfClass:NSString.class] || !title.length) title = name.stringByDeletingPathExtension;
+      NSString* icon = @"";
+      for (NSString* file in [fm contentsOfDirectoryAtPath:bundle error:nil]) {
+        if ([file hasPrefix:@"AppIcon"] && [file hasSuffix:@".png"]) {
+          icon = [@[folder, name, file] componentsJoinedByString:@"/"];
+          if ([file containsString:@"60x60"]) break;
+        }
+      }
+      [apps addObject:@{@"bundle":ident, @"title":title, @"icon":icon}];
+    }
+  }
+  return apps;
+}
+
+static void publishShortcuts(NSArray* apps) {
+  mkdir("/private/var/idroid", 0755);
+  NSData* data = [NSJSONSerialization dataWithJSONObject:apps options:0 error:nil];
+  [data writeToFile:@"/private/var/idroid/shortcut-apps.json" atomically:YES];
+}
+
+// The wake byte carries no authority. Only Android can write the private launch pipe.
+// Each message fits in one atomic pipe write and names a single installed bundle.
+static void launchShortcut(int fd) {
+  char bytes[4096];
+  ssize_t n = read(fd, bytes, sizeof bytes);
+  if (n <= 0) return;
+  NSString* input = [[NSString alloc] initWithBytes:bytes length:n encoding:NSUTF8StringEncoding];
+  NSArray* lines = [input componentsSeparatedByString:@"\n"];
+  if (lines.count < 2) return;
+  NSArray* request = [lines[lines.count - 2] componentsSeparatedByString:@" "];
+  if (request.count != 3 || ![[NSUUID alloc] initWithUUIDString:request[0]]) return;
+  double age = NSDate.date.timeIntervalSince1970 - [request[1] doubleValue];
+  if (age < -2 || age > 10) return;
+  NSString* ident = request[2];
+  NSArray* apps = shortcutApps();
+  publishShortcuts(apps);
+  NSString* status = @"missing";
+  for (NSDictionary* app in apps) {
+    if (![app[@"bundle"] isEqualToString:ident]) continue;
+    LSApplicationWorkspace* ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
+    if (![ws applicationIsInstalled:ident]) break;
+    BOOL opened = [ws respondsToSelector:@selector(openApplicationWithBundleID:)] &&
+                  [ws openApplicationWithBundleID:ident];
+    if (!opened) {
+      void* framework = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_LAZY);
+      int (*launch)(CFStringRef, Boolean) = framework ? dlsym(framework, "SBSLaunchApplicationWithIdentifier") : NULL;
+      if (launch) opened = launch((__bridge CFStringRef)ident, false) == 0;
+    }
+    status = opened ? @"opened" : @"failed";
+    break;
+  }
+  [[NSString stringWithFormat:@"%@ %@", request[0], status]
+      writeToFile:@"/private/var/idroid/shortcut-result" atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
 // Only fixed guest Settings pages may be requested; never accept arbitrary URLs or commands.
 static void navResult(NSString *result) {
   [result writeToFile:@"/private/var/idroid/nav-result" atomically:YES encoding:NSUTF8StringEncoding error:nil];
@@ -236,14 +309,23 @@ int main(void) {
     // Read and write: there is always a writer (this), so a read waits instead of ending.
     int fd = open(wake.fileSystemRepresentation, O_RDWR | O_CLOEXEC);
     if (fd < 0) NSLog(@"%@: %s; looking every 10 s", wake, strerror(errno));
+    int shortcuts = open("/dev/idroid-app-launch", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (shortcuts < 0) NSLog(@"shortcut pipe unavailable: %s", strerror(errno));
+    BOOL refresh = YES;
     while (true) {
       scan();
+      if (refresh) @autoreleasepool { publishShortcuts(shortcutApps()); }
+      refresh = NO;
       char buf[64];
       if (fd < 0) sleep(10);
       else {
         ssize_t count=read(fd,buf,sizeof buf);
         if(count<0 && errno!=EINTR) return 1;
-        for(ssize_t i=0;i<count;++i) @autoreleasepool { showSettings(buf[i]); }
+        for (ssize_t i = 0; i < count; ++i) @autoreleasepool {
+          if (buf[i] == 'P' && shortcuts >= 0) launchShortcut(shortcuts);
+          else if (buf[i] == 'R' || buf[i] == '\n') refresh = YES;
+          else showSettings(buf[i]);
+        }
       }  // launchd starts it again
     }
   }

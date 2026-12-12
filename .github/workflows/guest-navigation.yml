@@ -1,7 +1,7 @@
 name: Guest navigation helper
 on:
   push:
-    branches: [tablet-cloud-latest]
+    branches: [tablet-cloud-latest, nav-app-shortcut-helper]
     paths: ['guest/installer/**', '.github/workflows/guest-navigation.yml']
 permissions:
   contents: read
