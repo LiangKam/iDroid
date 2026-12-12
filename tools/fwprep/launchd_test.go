@@ -117,8 +117,22 @@ func TestDNSJob(t *testing.T) {
 // back, without a firmware install. v7 is the stamp an installed root carries today, the one
 // the eager chronod job has to reach.
 func TestJobRepruneOldRoot(t *testing.T) {
-	for _, stamp := range []string{"p1-2-v3\n", "p1-2-v7\n", ""} {
+	for _, stamp := range []string{"p1-2-v3\n", "p1-2-v7\n", "p1-2-v10\n", ""} {
 		repruneOldRoot(t, stamp)
+	}
+}
+
+func TestReminderScheduling(t *testing.T) {
+	for _, watch := range []bool{false, true} {
+		for _, label := range []string{"com.apple.remindd", "com.apple.mobiletimerd", "org.example.other"} {
+			job := map[string]any{"Label": label, "RunAtLoad": true, "KeepAlive": true, "LaunchEvents": map[string]any{}}
+			jobs := map[string]any{label: job}
+			pruneLaunchdDocFor(map[string]any{"LaunchDaemons": jobs}, watch)
+			want := !watch && label != "org.example.other"
+			if jobs[label] == nil || (job["RunAtLoad"] == true) != want || job["KeepAlive"] != nil || job["LaunchEvents"] != nil {
+				t.Errorf("watch=%t: unexpected launch options for %s: %v", watch, label, job)
+			}
+		}
 	}
 }
 
