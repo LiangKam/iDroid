@@ -88,4 +88,6 @@ bool configure_display(const char* spec) {
 
 bool phone() { return strncmp(get().machine, "iPhone", 6) == 0; }
 
+bool ios() { return phone() || strncmp(get().machine, "iPad", 4) == 0; }
+
 }  // namespace idroid::identity
