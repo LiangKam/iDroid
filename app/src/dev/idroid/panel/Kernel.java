@@ -221,6 +221,7 @@ final class Kernel {
      * never takes the old one's last moments for the new one running.
      */
     static synchronized void switchTo(Context c, Device d) {
+        if (GuestAlerts.enabled(c)) GuestAlerts.stop(c);
         if (process == null) panelPort = savedPort(c);
         killAll();
         stats = null;

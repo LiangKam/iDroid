@@ -57,6 +57,14 @@ public final class SettingsActivity extends Activity {
     }
     private boolean checking, collecting;
 
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == GuestAlerts.REQUEST) {
+            GuestAlerts.permission(this, results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
+            render();
+        }
+    }
+
     @Override
     protected void onActivityResult(int request, int result, android.content.Intent data) {
         super.onActivityResult(request, result, data);
@@ -167,6 +175,11 @@ public final class SettingsActivity extends Activity {
         if (current.ios()) {
             row(g, getString(R.string.ipa_pick), getString(R.string.ipa_pick_detail, current.system),
                     v -> InstallActivity.pick(this));
+        }
+        if (current == Device.PHONE) {
+            boolean on = GuestAlerts.enabled(this);
+            row(g, getString(R.string.guest_alerts), getString(on ? R.string.guest_alert_on : R.string.guest_alert_off),
+                    v -> GuestAlerts.toggle(this, !on, this::render));
         }
         if (current == Device.PHONE && MainActivity.hasPip(this)) {
             android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
