@@ -41,11 +41,6 @@ final class MicLink {
             return;
         }
         a.getSharedPreferences("panel", 0).edit().putBoolean(KEY, on).apply();
-        if (a instanceof MainActivity) {
-            MainActivity main = (MainActivity)a;
-            main.mic.focus(false);
-            main.mic.focus(main.hasWindowFocus());
-        }
     }
 
     MicLink(MainActivity panel) { this.panel = panel; }
@@ -144,6 +139,7 @@ final class MicLink {
                     last = 0;
                 }
                 if (last == 0 || SystemClock.elapsedRealtime() - last > 200) {
+                    last = 0;
                     if (recorder != null) {
                         recorder.release();
                         recorder = null;
@@ -167,8 +163,15 @@ final class MicLink {
                     if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
                         throw new IOException("AudioRecord did not start");
                 }
-                int n = recorder.read(samples, 0, samples.length);
-                if (n <= 0 || worker != Thread.currentThread()) break;
+                // 设备暂时没有数据时也要响应失焦和客体停止录音，不能阻塞在 read。
+                int n = recorder.read(samples, 0, samples.length, AudioRecord.READ_NON_BLOCKING);
+                if (worker != Thread.currentThread()) return;
+                if (n < 0) throw new IOException("AudioRecord read failed: " + n);
+                if (n == 0) {
+                    Thread.sleep(5);
+                    continue;
+                }
+                if (!enabled(panel)) return;
                 for (int i = 0; i < n; i++) {
                     // 数字麦克风输入会再经过客体的增益处理，预留余量。
                     int v = samples[i] / 8;
