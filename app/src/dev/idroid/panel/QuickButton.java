@@ -9,6 +9,7 @@ import android.view.DisplayCutout;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
@@ -41,6 +42,14 @@ final class QuickButton extends FrameLayout {
         button.setOnTouchListener(this::touch);
         int size = Math.round(48 * density);
         addView(button, size, size);
+    }
+
+    void attach(ViewGroup parent) {
+        // 和 iPad 缩放按钮一样，第一指所在的视图接收整组手势，防止第二指抢走触摸。
+        parent.setMotionEventSplittingEnabled(false);
+        setMotionEventSplittingEnabled(false);
+        int fill = ViewGroup.LayoutParams.MATCH_PARENT;
+        parent.addView(this, fill, fill);
     }
 
     @SuppressWarnings("deprecation")

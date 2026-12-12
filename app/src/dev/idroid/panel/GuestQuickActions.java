@@ -59,8 +59,7 @@ final class GuestQuickActions {
         boolean show = active && !restarting && dialog == null && prefs.getBoolean(QuickButton.ENABLED, false);
         if (show && floating == null) {
             floating = new QuickButton(activity, prefs, background(24, 0xbc586273, 0xcc19212d), this::show);
-            int fill = android.view.ViewGroup.LayoutParams.MATCH_PARENT;
-            activity.addContentView(floating, new android.view.ViewGroup.LayoutParams(fill, fill));
+            floating.attach(activity.findViewById(android.R.id.content));
         }
         if (floating != null) floating.setVisibility(show ? View.VISIBLE : View.GONE);
     }
