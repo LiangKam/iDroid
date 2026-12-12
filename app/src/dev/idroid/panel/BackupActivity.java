@@ -198,6 +198,9 @@ public final class BackupActivity extends Activity {
             try (OutputStream stdin = p.getOutputStream()) {
                 stdin.write((password + "\n").getBytes(StandardCharsets.UTF_8));
                 copy(src, stdin);
+            } catch (DocumentReadFailure e) {
+                // A provider failure makes fwprep see a short stream, not evidence of corruption.
+                throw e;
             } catch (IOException e) { failure = e; }
             String line;
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
@@ -310,11 +313,19 @@ public final class BackupActivity extends Activity {
         if (failure != null) throw failure;
     }
 
+    private static final class DocumentReadFailure extends IOException {
+        DocumentReadFailure(IOException cause) { super(cause.getMessage(), cause); }
+    }
+
     private void copy(InputStream in, OutputStream out) throws IOException {
         if (in == null || out == null) throw new IOException("Document unavailable");
         byte[] buf = new byte[262144];
         long total = 0;
-        for (int n; (n = in.read(buf)) != -1;) {
+        while (true) {
+            int n;
+            try { n = in.read(buf); }
+            catch (IOException e) { throw new DocumentReadFailure(e); }
+            if (n == -1) break;
             out.write(buf, 0, n);
             total += n;
             long now = android.os.SystemClock.elapsedRealtime();
