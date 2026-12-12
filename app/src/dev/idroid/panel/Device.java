@@ -198,6 +198,7 @@ enum Device {
     /** Makes the app this device from now on; through Kernel.switchTo, which ends the one that runs. */
     static void select(Context c, Device d) {
         try {
+            SystemFiles.recover(d.location(c));
             if (d == PHONE) Files.deleteIfExists(choice(c).toPath());
             else Files.write(choice(c).toPath(), d.model.getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {

@@ -11,7 +11,7 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 public final class SystemFilesTest {
     private static final String[] SYSTEM = {
             "root/sbin/launchd", "root/private/var/mobile/document", "root.new/partial",
-            "disks/data", "firmware/tree", "gpu/cache", "fwprep-scratch/image",
+            "disks/data", ".ikernel-shm/backing", "firmware/tree", "gpu/cache", "fwprep-scratch/image",
             "mac-guide-seen", "setup-by-script"
     };
 
@@ -90,6 +90,26 @@ public final class SystemFilesTest {
         reject(real);
     }
 
+    private static void interrupted(Path dir) throws IOException {
+        Path home = dir.resolve("interrupted"), moving = home.resolve(".detaching-system");
+        for (String file : SYSTEM) write(home.resolve(file), 5);
+        Files.createDirectory(moving);
+        Files.move(home.resolve("root"), moving.resolve("root"));
+        Files.move(home.resolve("disks"), moving.resolve("disks"));
+        check(!SystemFiles.pending(home.toFile()) && SystemFiles.interrupted(home.toFile()), moving);
+        // A new installation must never be overwritten by recovery.
+        write(home.resolve("root/sbin/launchd"), 9);
+        reject(home);
+        expect(home.resolve("root/sbin/launchd"), 9);
+        Files.move(home.resolve("root"), dir.resolve("new-install"));
+        SystemFiles.recover(home.toFile());
+        for (String file : SYSTEM) expect(home.resolve(file), 5);
+        Files.createDirectory(moving);
+        Files.move(home.resolve("root"), moving.resolve("root"));
+        SystemFiles.purge(SystemFiles.detach(home.toFile()));
+        for (String file : SYSTEM) check(Files.notExists(home.resolve(file)), home.resolve(file));
+    }
+
     private static void clean(Path path) throws IOException {
         if (Files.isDirectory(path, NOFOLLOW_LINKS)) {
             try (DirectoryStream<Path> children = Files.newDirectoryStream(path)) {
@@ -107,6 +127,7 @@ public final class SystemFilesTest {
             reject(incomplete);
             expect(incomplete.resolve("root/keep"), 7);
             isolation(dir);
+            interrupted(dir);
             links(dir);
             System.out.println("SystemFilesTest passed");
         } finally {

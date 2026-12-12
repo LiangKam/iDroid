@@ -26,7 +26,7 @@ final class RemoveSystem {
         ArrayList<Boolean> retries = new ArrayList<>();
         for (Device d : Device.listed()) {
             boolean pending = SystemFiles.pending(d.location(a));
-            if (!pending && !d.installed(a)) continue;
+            if (!pending && !d.installed(a) && !SystemFiles.interrupted(d.location(a))) continue;
             int suffix = pending ? R.string.remove_retry : d == Device.current(a)
                     ? R.string.settings_device_current : 0;
             names.add(d.name + " · " + d.system + (suffix == 0 ? "" : " · " + a.getString(suffix)));

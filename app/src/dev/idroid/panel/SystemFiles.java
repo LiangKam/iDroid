@@ -15,9 +15,10 @@ import static java.nio.file.FileVisitResult.CONTINUE;
 
 /** Files owned by one installation. The phone's home is also the parent of the other systems. */
 final class SystemFiles {
+    private static final String MOVING = ".detaching-system";
     private static final String TRASH = ".removing-system";
     private static final String[] PARTS = {
-            "root", "disks", "firmware", "root.new", "fwprep-scratch", "gpu", "mac-guide-seen", "setup-by-script"
+            "root", "disks", ".ikernel-shm", "firmware", "root.new", "fwprep-scratch", "gpu", "mac-guide-seen", "setup-by-script"
     };
 
     static Path trash(File home) {
@@ -28,37 +29,48 @@ final class SystemFiles {
         return Files.isDirectory(trash(home), LinkOption.NOFOLLOW_LINKS);
     }
 
+    static boolean interrupted(File home) {
+        return Files.isDirectory(home.toPath().resolve(MOVING), LinkOption.NOFOLLOW_LINKS);
+    }
+
+    // 只有全部移入暂存区后才允许清理。中途退出则在下次切入或再次卸载之前原路退回。
+    static void recover(File home) throws IOException {
+        Path dir = home.toPath(), moving = dir.resolve(MOVING);
+        if (Files.notExists(moving, LinkOption.NOFOLLOW_LINKS)) return;
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isDirectory(moving, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Invalid staging directory");
+        // Restore root last. Never replace a path created after interruption.
+        for (int i = PARTS.length - 1; i >= 0; i--) {
+            Path saved = moving.resolve(PARTS[i]);
+            if (!Files.notExists(saved, LinkOption.NOFOLLOW_LINKS)) Files.move(saved, dir.resolve(PARTS[i]));
+        }
+        Files.delete(moving);
+    }
+
     // 锁内只移动明确属于目标系统的项目。绝不递归删除 home，iPhone 和其他系统共用它。
     static Path detach(File home) throws IOException {
+        recover(home);
         Path dir = home.toPath(), root = dir.resolve("root");
         if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)
                 || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)
                 || !Files.exists(root.resolve("sbin/launchd"))) {
             throw new IOException("No installed system");
         }
-        Path old = Files.createDirectory(trash(home));
-        int i = 0;
+        if (!Files.notExists(trash(home), LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Previous cleanup still pending");
+        Path moving = Files.createDirectory(dir.resolve(MOVING));
         try {
-            for (; i < PARTS.length; i++) {
-                Path source = dir.resolve(PARTS[i]);
-                if (i != 0 && Files.notExists(source, LinkOption.NOFOLLOW_LINKS)) continue;
-                Files.move(source, old.resolve(PARTS[i]), StandardCopyOption.ATOMIC_MOVE);
+            for (String part : PARTS) {
+                Path source = dir.resolve(part);
+                if (!part.equals("root") && Files.notExists(source, LinkOption.NOFOLLOW_LINKS)) continue;
+                Files.move(source, moving.resolve(part), StandardCopyOption.ATOMIC_MOVE);
             }
+            return Files.move(moving, trash(home), StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException failure) {
-            // Nothing has been deleted. Roll back before releasing the device selection lock.
-            for (int j = i - 1; j >= 0; j--) {
-                Path saved = old.resolve(PARTS[j]);
-                try {
-                    if (!Files.notExists(saved, LinkOption.NOFOLLOW_LINKS))
-                        Files.move(saved, dir.resolve(PARTS[j]));
-                } catch (IOException rollback) {
-                    failure.addSuppressed(rollback);
-                }
-            }
-            try { Files.delete(old); } catch (IOException e) { failure.addSuppressed(e); }
+            try { recover(home); } catch (IOException rollback) { failure.addSuppressed(rollback); }
             throw failure;
         }
-        return old;
     }
 
     /** Retry only the detached tree. Even a new installation at the old path is left alone. */
