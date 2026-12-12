@@ -33,6 +33,7 @@
 
 #include "adhoc_sign.h"
 #import "install_transaction.h"
+#import "install_registration.h"
 
 @interface LSApplicationWorkspace : NSObject
 + (instancetype)defaultWorkspace;
@@ -52,6 +53,7 @@ extern SInt32 displayNotice(CFTimeInterval timeout, CFOptionFlags flags, CFURLRe
                                                   CFStringRef alertMessage, CFStringRef defaultButtonTitle)
     __asm__("_CFUserNotificationDisplayNotice");
 
+static NSString* const kTransactions = @"/private/var/mobile/Library/iDroidInstallTransactions";
 static NSString* const kInbox = @"/private/var/mobile/Media/iDroidInbox";
 // (Not in /var/run, which the boot makes anew: the app watches the directory.)
 static const char kHomeReady[] = "/private/var/idroid/home-ready";
@@ -143,14 +145,14 @@ static NSString* signingIdentifier(NSString* path, NSMutableDictionary<NSString*
   return path.lastPathComponent;
 }
 
-static BOOL rebuildApps(NSString* ident, BOOL expected) {
+static RegisterBundle const rebuildRegistration = ^BOOL(NSString* ident, NSString* path, BOOL required) {
   LSApplicationWorkspace* ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
   NSDate* t0 = [NSDate date];
   BOOL rebuilt = [ws _LSPrivateRebuildApplicationDatabasesForSystemApps:YES internal:NO user:NO];
   BOOL present = [ws applicationIsInstalled:ident];
   NSLog(@"%@ LaunchServices rebuilt=%d present=%d in %.1f s", ident, rebuilt, present, -t0.timeIntervalSinceNow);
-  return rebuilt && present == expected;
-}
+  return rebuilt && (present ? path && registeredAt(ident, path) : !required);
+};
 
 // Once the bundle is safe, retire the whole job in one rename. A crash while removing
 // the old files must not turn half a journal into a new installation on the next boot.
@@ -160,7 +162,7 @@ static BOOL retireInstall(NSString* entry) {
     if (!absent([entry stringByAppendingPathComponent:@".previous"])) return NO;
     if (!absent(journal) && !regularMarker([entry stringByAppendingPathComponent:@".rolled-back"])) return NO;
   }
-  NSString* trash = [kInbox stringByAppendingPathComponent:
+  NSString* trash = [kTransactions stringByAppendingPathComponent:
       [@".retired-" stringByAppendingString:NSUUID.UUID.UUIDString]];
   if (!moveAside(entry, trash)) return NO;
   [NSFileManager.defaultManager removeItemAtPath:trash error:nil];
@@ -182,9 +184,7 @@ static NSString* recoverInstall(NSString* entry, NSString** name, ReportInstall 
     BOOL existed = NO;
     NSURL* dir = [[NSClassFromString(@"MCMAppContainer") containerWithIdentifier:ident
                       createIfNecessary:NO existed:&existed error:nil] url];
-    if (!dir || !restoreInstall(entry, j, dir.path, ^BOOL(NSString* bid) {
-          return rebuildApps(bid, previous);
-        }) || !markInstall(entry, @".rolled-back")) {
+    if (!dir || !restoreInstall(entry, j, dir.path, rebuildRegistration) || !markInstall(entry, @".rolled-back")) {
       report(@"recovery", nil);
       return @"Interrupted install. The installer will retry recovery on restart.";
     }
@@ -194,12 +194,10 @@ static NSString* recoverInstall(NSString* entry, NSString** name, ReportInstall 
 }
 
 // Installs the entry (a directory with Payload/X.app). Returns why not, or nil when it did.
-static NSString* installEntry(NSString* entry, NSString** name) {
+static NSString* installEntry(NSString* entry, NSString** name, NSSet* blocked, BOOL* deferred) {
   NSFileManager* fm = NSFileManager.defaultManager;
   ReportInstall report = ^(NSString* state, NSString* error) {
     NSLog(@"%@ installation %@ %@", entry.lastPathComponent, state, error ?: @"");
-    [state writeToFile:[entry stringByAppendingPathComponent:@".phase"]
-            atomically:YES encoding:NSUTF8StringEncoding error:nil];
   };
   if (regularMarker([entry stringByAppendingPathComponent:@".committed"])) return nil;
   if (!absent([entry stringByAppendingPathComponent:@".install.plist"]))
@@ -208,7 +206,7 @@ static NSString* installEntry(NSString* entry, NSString** name) {
     report(@"recovery", nil);
     return @"Cannot recover the previous app without a journal.";
   }
-  NSString* payload = [entry stringByAppendingPathComponent:@"Payload"];
+  NSString* payload = [entry stringByAppendingPathComponent:@"input/Payload"];
   NSArray* apps = [[fm contentsOfDirectoryAtPath:payload error:nil]
       filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"pathExtension == 'app'"]];
   if (apps.count != 1 || !realDirectory(payload) || !appName(apps[0])) return @"The IPA file does not have one app in it.";
@@ -228,6 +226,10 @@ static NSString* installEntry(NSString* entry, NSString** name) {
   if (![bundleID isKindOfClass:NSString.class] || !bundleID.length || ![exe isKindOfClass:NSString.class] ||
       !exe.length || ![exe isEqualToString:exe.lastPathComponent])
     return @"Its Info.plist has no bundle identifier or executable.";
+  if ([blocked containsObject:bundleID]) {
+    *deferred = YES;
+    return nil;
+  }
   id shown = info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"];
   if ([shown isKindOfClass:NSString.class]) *name = shown;
   NSString* problem = executableProblem([app stringByAppendingPathComponent:exe]);
@@ -264,40 +266,60 @@ static NSString* installEntry(NSString* entry, NSString** name) {
   NSURL* bundle = container(@"MCMAppContainer", bundleID, &err);
   if (!bundle || !container(@"MCMAppDataContainer", bundleID, &err))
     return [NSString stringWithFormat:@"No container for it: %@", err.localizedDescription];
-  return replaceInstall(entry, bundle.path, bundleID, apps[0], ^BOOL(NSString* ident) {
-    return rebuildApps(ident, YES);
-  }, ^BOOL(NSString* ident) {
-    NSArray* contents = [fm contentsOfDirectoryAtPath:bundle.path error:nil];
-    if (!contents) return NO;
-    return rebuildApps(ident, [contents filteredArrayUsingPredicate:
-                              [NSPredicate predicateWithFormat:@"pathExtension == 'app'"]].count > 0);
-  }, report);
+  LSApplicationWorkspace* ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
+  return replaceInstall(entry, bundle.path, bundleID, apps[0], [ws applicationIsInstalled:bundleID],
+                        rebuildRegistration, report);
 }
 
-// Installs every whole entry of the inbox, oldest first (names start with the time).
+static void processClaim(NSString* entry, NSMutableSet* blocked) {
+  NSString* name = entry.lastPathComponent;
+  BOOL deferred = NO;
+  NSString* why = installEntry(entry, &name, blocked, &deferred);
+  if (deferred) return;  // Leave the entire input intact for the next scan.
+  if (!retireInstall(entry)) {
+    NSString* journal = [entry stringByAppendingPathComponent:@".install.plist"];
+    NSString* ident = regularMarker(journal) ? [NSDictionary dictionaryWithContentsOfFile:journal][@"id"] : nil;
+    if ([ident isKindOfClass:NSString.class]) [blocked addObject:ident];
+  }
+  if (why) alert([NSString stringWithFormat:@"Cannot install “%@”", name], why);
+}
+
 static void scan(void) {
   NSFileManager* fm = NSFileManager.defaultManager;
-  NSArray* names = [[fm contentsOfDirectoryAtPath:kInbox error:nil] sortedArrayUsingSelector:@selector(compare:)];
-  // Resolve interrupted replacements before touching any new versions of the same apps.
-  NSMutableArray* pending = [NSMutableArray array], *ready = [NSMutableArray array];
-  for (NSString* n in names) {
-    NSString* path = [kInbox stringByAppendingPathComponent:n];
-    if (!realDirectory(path)) continue;
+  if (mkdir(kTransactions.fileSystemRepresentation, 0700) != 0 && errno != EEXIST) return;
+  if (!realDirectory(kTransactions)) return;
+  NSMutableSet* blocked = [NSMutableSet set];
+  NSMutableArray* ready = [NSMutableArray array];
+  // 先恢复已领取的任务。恢复失败仅挂起相同标识符的更新。
+  NSArray* claims = [fm contentsOfDirectoryAtPath:kTransactions error:nil];
+  if (!claims) return;
+  for (NSString* n in [claims sortedArrayUsingSelector:@selector(compare:)]) {
+    NSString* entry = [kTransactions stringByAppendingPathComponent:n];
+    if (!realDirectory(entry)) continue;
     if ([n hasPrefix:@".retired-"] && [[NSUUID alloc] initWithUUIDString:[n substringFromIndex:9]]) {
-      [fm removeItemAtPath:path error:nil];
-      continue;
+      [fm removeItemAtPath:entry error:nil];
+    } else if (![n hasPrefix:@"."]) {
+      if (!absent([entry stringByAppendingPathComponent:@".install.plist"])) {
+        @autoreleasepool { processClaim(entry, blocked); }
+      } else if (realDirectory([entry stringByAppendingPathComponent:@"input"])) {
+        [ready addObject:entry];
+      } else {
+        rmdir(entry.fileSystemRepresentation);  // Empty wrapper left before the claim rename.
+      }
     }
-    if ([n hasPrefix:@"."] || [n hasSuffix:@".part"]) continue;
-    if (!absent([path stringByAppendingPathComponent:@".install.plist"])) [pending addObject:n];
-    else [ready addObject:n];
   }
-  for (NSString* n in [pending arrayByAddingObjectsFromArray:ready]) {
+  for (NSString* entry in ready) {
+    @autoreleasepool { processClaim(entry, blocked); }
+  }
+  NSArray* names = [[fm contentsOfDirectoryAtPath:kInbox error:nil] sortedArrayUsingSelector:@selector(compare:)];
+  for (NSString* n in names) {
+    if ([n hasPrefix:@"."] || [n hasSuffix:@".part"]) continue;
     @autoreleasepool {
-      NSString* entry = [kInbox stringByAppendingPathComponent:n], *name = n;
-      NSString* why = installEntry(entry, &name);
-      BOOL retired = retireInstall(entry);
-      if (why) alert([NSString stringWithFormat:@"Cannot install “%@”", name], why);
-      if (!retired) return;  // Keep the outstanding journal for the next scan.
+      NSString* drop = [kInbox stringByAppendingPathComponent:n];
+      NSString* entry = [kTransactions stringByAppendingPathComponent:n];
+      // Never consume an old build's outstanding backup as a new inbox submission.
+      if (!absent([drop stringByAppendingPathComponent:@".previous"])) continue;
+      if (claimInstall(drop, entry)) processClaim(entry, blocked);
     }
   }
 }

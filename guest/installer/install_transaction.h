@@ -3,6 +3,7 @@
 #import <Foundation/Foundation.h>
 #include <sys/stat.h>
 #include <stdio.h>
+#include <unistd.h>
 #include <errno.h>
 #include <string.h>
 
@@ -32,7 +33,15 @@ static BOOL markInstall(NSString *entry, NSString *marker) {
   return [[NSData data] writeToFile:[entry stringByAppendingPathComponent:marker] atomically:YES];
 }
 
-typedef BOOL (^RegisterBundle)(NSString *bundleID);
+// Only this wrapper owns the journal. Direct drops and their hidden files stay under input/.
+static BOOL claimInstall(NSString *drop, NSString *entry) {
+  if (!realDirectory(drop) || mkdir(entry.fileSystemRepresentation, 0700) != 0) return NO;
+  if (moveAside(drop, [entry stringByAppendingPathComponent:@"input"])) return YES;
+  rmdir(entry.fileSystemRepresentation);
+  return NO;
+}
+
+typedef BOOL (^RegisterBundle)(NSString *bundleID, NSString *expectedPath, BOOL required);
 typedef void (^ReportInstall)(NSString *stage, NSString *detail);
 
 // Write the recovery record before either rename. A committed entry never rolls back.
@@ -45,7 +54,7 @@ static BOOL restoreInstall(NSString *entry, NSDictionary *journal, NSString *dir
       !appName(next) || ![ident isKindOfClass:NSString.class] || !ident.length ||
       ![dir.lastPathComponent isEqual:journal[@"container"]] || !realDirectory(dir)) return NO;
   NSString *backup = [entry stringByAppendingPathComponent:@".previous"];
-  NSString *payload = [entry stringByAppendingPathComponent:@"Payload"];
+  NSString *payload = [entry stringByAppendingPathComponent:@"input/Payload"];
   if (!realDirectory(payload)) return NO;
   NSString *src = [payload stringByAppendingPathComponent:next];
   NSString *dest = [dir stringByAppendingPathComponent:next];
@@ -62,11 +71,11 @@ static BOOL restoreInstall(NSString *entry, NSDictionary *journal, NSString *dir
     if (old.length && !moveAside(backup, original)) return NO;
   }
   // Data containers are never part of the transaction.
-  return rebuild(ident);
+  return rebuild(ident, old.length ? original : nil, [journal[@"registered"] boolValue]);
 }
 
 static NSString *replaceInstall(NSString *entry, NSString *dir, NSString *ident, NSString *next,
-                                RegisterBundle registerNew, RegisterBundle rebuildOld,
+                                BOOL registered, RegisterBundle rebuild,
                                 ReportInstall report) {
   NSFileManager *fm = NSFileManager.defaultManager;
   NSArray *files = [fm contentsOfDirectoryAtPath:dir error:nil];
@@ -80,9 +89,10 @@ static NSString *replaceInstall(NSString *entry, NSString *dir, NSString *ident,
   }
   NSString *journalPath = [entry stringByAppendingPathComponent:@".install.plist"];
   NSString *backup = [entry stringByAppendingPathComponent:@".previous"];
-  NSString *src = [[entry stringByAppendingPathComponent:@"Payload"] stringByAppendingPathComponent:next];
+  NSString *src = [[entry stringByAppendingPathComponent:@"input/Payload"] stringByAppendingPathComponent:next];
   NSString *dest = [dir stringByAppendingPathComponent:next];
-  NSDictionary *journal = @{@"old":old, @"next":next, @"id":ident, @"container":dir.lastPathComponent};
+  NSDictionary *journal = @{@"old":old, @"next":next, @"id":ident, @"container":dir.lastPathComponent,
+                            @"registered":@(registered)};
   if (!absent(backup) || !absent(journalPath) || ![journal writeToFile:journalPath atomically:YES])
     return @"Cannot save the installation journal.";
   report(@"moving", nil);
@@ -93,12 +103,12 @@ static NSString *replaceInstall(NSString *entry, NSString *dir, NSString *ident,
     why = @"Cannot move the new app into its container.";
   } else {
     report(@"registering", nil);
-    if (!registerNew(ident)) why = @"LaunchServices did not register the app.";
+    if (!rebuild(ident, dest, YES)) why = @"LaunchServices did not register the app.";
     else if (!markInstall(entry, @".committed")) why = @"Cannot record installation completion.";
     else return nil;
   }
   report(@"restoring", why);
-  if (!restoreInstall(entry, journal, dir, rebuildOld) || !markInstall(entry, @".rolled-back")) {
+  if (!restoreInstall(entry, journal, dir, rebuild) || !markInstall(entry, @".rolled-back")) {
     report(@"recovery", why);
     return [why stringByAppendingString:@" Recovery will be retried on restart."];
   } else {
