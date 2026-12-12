@@ -28,6 +28,7 @@
 #include <notify.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "install_transaction.h"
 
 @interface LSApplicationWorkspace : NSObject
 + (instancetype)defaultWorkspace;
@@ -120,14 +121,34 @@ static NSURL* container(NSString* cls, NSString* bundleID, NSError** err) {
   return [[NSClassFromString(cls) containerWithIdentifier:bundleID createIfNecessary:YES existed:&existed error:err] url];
 }
 
+static BOOL rebuildApps(NSString *ident, BOOL expected) {
+  LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
+  BOOL rebuilt = [ws _LSPrivateRebuildApplicationDatabasesForSystemApps:YES internal:NO user:NO];
+  BOOL present = [ws applicationIsInstalled:ident];
+  NSLog(@"%@ registration: rebuild=%d present=%d expected=%d", ident, rebuilt, present, expected);
+  return rebuilt && present == expected;
+}
+
+// Every job has its own small, atomic receipt. The Android picker never consumes
+// a different job's completion, even after a restart or a multi-file share.
+static BOOL receipt(NSString *entry, NSString *stage, NSString *detail) {
+  NSString *dir = [kInbox stringByAppendingPathComponent:@".results"];
+  if (mkdir(dir.fileSystemRepresentation, 0700) && errno != EEXIST) return NO;
+  if (!realDirectory(dir)) return NO;
+  NSString *file = [dir stringByAppendingPathComponent:entry.lastPathComponent];
+  NSString *s = [NSString stringWithFormat:@"%@\n%@", stage, detail ?: @""];
+  return [s writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
 // Installs the entry (a directory with Payload/X.app). Returns why not, or nil when it did.
-static NSString* installEntry(NSString* entry, NSString** name) {
+static NSString* installEntry(NSString* entry, NSString** name, ReportInstall report) {
   NSFileManager* fm = NSFileManager.defaultManager;
   NSString* payload = [entry stringByAppendingPathComponent:@"Payload"];
   NSArray* apps = [[fm contentsOfDirectoryAtPath:payload error:nil]
       filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"pathExtension == 'app'"]];
-  if (apps.count != 1) return @"The IPA file does not have one app in it.";
+  if (apps.count != 1 || !realDirectory(payload) || !appName(apps[0])) return @"The IPA file does not have one app in it.";
   NSString* app = [payload stringByAppendingPathComponent:apps[0]];
+  if (!realDirectory(app)) return @"Invalid application directory.";
   *name = [apps[0] stringByDeletingPathExtension];
   // Info.plist in either format, binary or XML (what some tools that decrypt an IPA write): the
   // file's bytes through the parser that takes both, and its own words where it takes neither.
@@ -139,7 +160,8 @@ static NSString* installEntry(NSString* entry, NSString** name) {
     return [NSString stringWithFormat:@"Its Info.plist cannot be read (%@).",
                                       why.localizedDescription ?: @"it is not a dictionary"];
   NSString* bundleID = info[@"CFBundleIdentifier"], *exe = info[@"CFBundleExecutable"];
-  if (![bundleID isKindOfClass:NSString.class] || ![exe isKindOfClass:NSString.class])
+  if (![bundleID isKindOfClass:NSString.class] || !bundleID.length || ![exe isKindOfClass:NSString.class] ||
+      !exe.length || ![exe isEqualToString:exe.lastPathComponent])
     return @"Its Info.plist has no bundle identifier or executable.";
   id shown = info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"];
   if ([shown isKindOfClass:NSString.class]) *name = shown;
@@ -153,35 +175,88 @@ static NSString* installEntry(NSString* entry, NSString** name) {
   NSURL* bundle = container(@"MCMAppContainer", bundleID, &err);
   if (!bundle || !container(@"MCMAppDataContainer", bundleID, &err))
     return [NSString stringWithFormat:@"No container for it: %@", err.localizedDescription];
-  for (NSString* old in [fm contentsOfDirectoryAtPath:bundle.path error:nil])  // an update: its data stays
-    if ([old.pathExtension isEqualToString:@"app"]) [fm removeItemAtPath:[bundle.path stringByAppendingPathComponent:old] error:nil];
-  if (![fm moveItemAtPath:app toPath:[bundle.path stringByAppendingPathComponent:apps[0]] error:&err])
-    return err.localizedDescription;
-
-  LSApplicationWorkspace* ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
-  NSDate* t0 = [NSDate date];
-  [ws _LSPrivateRebuildApplicationDatabasesForSystemApps:YES internal:NO user:NO];
-  NSLog(@"%@ installed, LaunchServices rebuilt in %.1f s", bundleID, -t0.timeIntervalSinceNow);
-  return [ws applicationIsInstalled:bundleID] ? nil : @"LaunchServices did not register it.";
+  return replaceInstall(entry, bundle.path, bundleID, apps[0], ^BOOL(NSString *ident) {
+    return rebuildApps(ident, YES);
+  }, ^BOOL(NSString *ident) {
+    return rebuildApps(ident, [[NSFileManager.defaultManager contentsOfDirectoryAtPath:bundle.path error:nil]
+        filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"pathExtension == 'app'"]].count > 0);
+  }, report);
 }
 
-// Installs every whole entry of the inbox, oldest first (names start with the time).
-static void scan(void) {
-  NSFileManager* fm = NSFileManager.defaultManager;
-  NSArray* names = [[fm contentsOfDirectoryAtPath:kInbox error:nil] sortedArrayUsingSelector:@selector(compare:)];
-  for (NSString* n in names) {
-    if ([n hasPrefix:@"."] || [n hasSuffix:@".part"]) continue;
-    @autoreleasepool {
-      NSString* entry = [kInbox stringByAppendingPathComponent:n], *name = n;
-      NSString* why = installEntry(entry, &name);
-      [fm removeItemAtPath:entry error:nil];
-      if (why) alert([NSString stringWithFormat:@"Cannot install “%@”", name], why);
+// Process old journals first. Never clear the inbox entry while its backup is needed.
+static BOOL processEntry(NSString *entry) {
+  NSString *name = entry.lastPathComponent;
+  NSString *journal = [entry stringByAppendingPathComponent:@".install.plist"];
+  NSString *done = [entry stringByAppendingPathComponent:@".committed"];
+  __block NSString *stage = @"checking";
+  ReportInstall report = ^(NSString *state, NSString *msg) {
+    stage = state;
+    receipt(entry, state, msg);
+  };
+  NSString *why = nil;
+  if (regularMarker(done)) {
+    stage = @"installed";
+  } else if (!absent(journal)) {
+    NSDictionary *j = regularMarker(journal) ? [NSDictionary dictionaryWithContentsOfFile:journal] : nil;
+    NSString *ident = j[@"id"];
+    if (![ident isKindOfClass:NSString.class] || !ident.length) {
+      report(@"recovery", @"Cannot read the installation journal.");
+      return NO;
     }
+    report(@"restoring", nil);
+    NSURL *dir = [[NSClassFromString(@"MCMAppContainer") containerWithIdentifier:ident
+                        createIfNecessary:NO existed:NULL error:nil] url];
+    BOOL previous = [j[@"old"] isKindOfClass:NSString.class] && [j[@"old"] length] > 0;
+    if (!dir || !restoreInstall(entry, j, dir.path, ^BOOL(NSString *bid) {
+          return rebuildApps(bid, previous);
+        })) {
+      report(@"recovery", @"Interrupted install. Keep the inbox for recovery.");
+      return NO;
+    }
+    stage = previous ? @"restored" : @"failed";
+    why = @"Installation was interrupted.";
+  } else if (!absent([entry stringByAppendingPathComponent:@".previous"])) {
+    report(@"recovery", @"The previous app needs recovery.");
+    return NO;
+  } else {
+    report(@"checking", nil);
+    why = installEntry(entry, &name, report);
+    if ([stage isEqual:@"recovery"]) return NO;
+    if (!why) stage = @"installed";
+    else if (![stage isEqual:@"restored"] && ![stage isEqual:@"failed"])
+      stage = @"invalid";
+  }
+  if (!receipt(entry, stage, why)) return NO;
+  // Retire in one rename. A crash during recursive cleanup cannot replay the job.
+  NSString *trash = [kInbox stringByAppendingPathComponent:
+                      [@".retired-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+  if (!moveAside(entry, trash)) return NO;
+  [NSFileManager.defaultManager removeItemAtPath:trash error:nil];
+  if (why) alert([NSString stringWithFormat:@"Cannot install “%@”", name], why);
+  return YES;
+}
+
+static void scan(void) {
+  NSFileManager *fm = NSFileManager.defaultManager;
+  NSArray *names = [[fm contentsOfDirectoryAtPath:kInbox error:nil] sortedArrayUsingSelector:@selector(compare:)];
+  NSMutableArray *pending = [NSMutableArray array], *rest = [NSMutableArray array];
+  for (NSString *n in names) {
+    NSString *entry = [kInbox stringByAppendingPathComponent:n];
+    if (!realDirectory(entry)) continue;
+    if ([n hasPrefix:@".retired-"] && [[NSUUID alloc] initWithUUIDString:[n substringFromIndex:9]]) {
+      [fm removeItemAtPath:entry error:nil];
+      continue;
+    }
+    if ([n hasPrefix:@"."] || [n hasSuffix:@".part"]) continue;
+    if (!absent([entry stringByAppendingPathComponent:@".install.plist"])) [pending addObject:entry];
+    else [rest addObject:entry];
+  }
+  for (NSString *entry in [pending arrayByAddingObjectsFromArray:rest]) @autoreleasepool {
+    if (!processEntry(entry)) break;
   }
 }
 
-// Only list ordinary apps in the current user volume. System apps and URL schemes
-// are outside the scope of Android's pinned app shortcuts.
+// Only user-installed apps are eligible for shortcuts.
 static NSArray* shortcutApps(void) {
   NSString* root = @"/private/var/containers/Bundle/Application";
   NSFileManager* fm = NSFileManager.defaultManager;
