@@ -299,8 +299,9 @@ public final class MainActivity extends Activity {
         panel.screen(bounds);
         if (!bounds.isEmpty()) {
             int[] xy = new int[2];
-            // Android 14+ adds the task offset when translating the source hint.
-            if (Build.VERSION.SDK_INT >= 34) panel.getLocationInWindow(xy);
+            // Android 13 QPR1 and later add the window origin. On the first 13 release
+            // Shell may instead fall back to the task bounds for an offset split pane.
+            if (Build.VERSION.SDK_INT >= 33) panel.getLocationInWindow(xy);
             else panel.getLocationOnScreen(xy);
             bounds.offset(xy[0], xy[1]);
             android.graphics.Rect source = new android.graphics.Rect();
