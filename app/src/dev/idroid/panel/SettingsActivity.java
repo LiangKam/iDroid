@@ -154,6 +154,12 @@ public final class SettingsActivity extends Activity {
         if (Device.current(this) == Device.PHONE) {
             row(g, getString(R.string.ipa_pick), getString(R.string.ipa_pick_detail), v -> InstallActivity.pick(this));
         }
+        if (Device.current(this) == Device.PHONE && MainActivity.hasPip(this)) {
+            android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
+            boolean on = prefs.getBoolean(MainActivity.PIP, false);
+            row(g, getString(R.string.settings_pip), getString(on ? R.string.settings_pip_on : R.string.settings_pip_off),
+                    v -> { prefs.edit().putBoolean(MainActivity.PIP, !on).apply(); render(); });
+        }
         if (Device.current(this) == Device.WATCH) {
             // On a wrist by default: a watch on its charger shows Nightstand mode when left alone.
             boolean on = BatteryLink.watchOnCharger(this);
