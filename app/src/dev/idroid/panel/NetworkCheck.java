@@ -6,6 +6,8 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.system.ErrnoException;
 import android.system.Os;
@@ -14,13 +16,20 @@ import android.system.OsConstants;
 import java.io.File;
 import java.io.FileDescriptor;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.ArrayList;
 
 /** Android reports its own capabilities. Only idroid-installd can supply the guest checks. */
 final class NetworkCheck {
-    private static final AtomicBoolean running = new AtomicBoolean();
+    // 主线程管理同一次检查。重新打开对话框只订阅现有任务，不再发出网络请求。
+    private static NetworkCheck current;
+    private final Device device;
+    private final ArrayList<WeakReference<AlertDialog>> dialogs = new ArrayList<>();
+    private String unseen;
+
+    private NetworkCheck(Device device) { this.device = device; }
 
     private static String androidNetwork(Context c) {
         try {
@@ -36,39 +45,74 @@ final class NetworkCheck {
         }
     }
 
-    static void show(Activity a, Device device) {
-        String host = a.getString(R.string.net_host, androidNetwork(a));
-        AlertDialog.Builder dialog = new AlertDialog.Builder(a).setTitle(R.string.net_check)
-                .setNegativeButton(android.R.string.cancel, null);
-        if (!device.installed(a) || running.get()) {
-            dialog.setMessage(host + "\n\n" + a.getString(running.get()
-                    ? R.string.net_in_progress : R.string.net_not_running)).show();
-            return;
-        }
-        dialog.setMessage(host + "\n\n" + a.getString(R.string.net_consent, device.system))
-                .setPositiveButton(R.string.net_run, (d, w) -> run(a, device, host)).show();
+    private static String host(Context c) {
+        return c.getString(R.string.net_host, androidNetwork(c)) + "\n\n";
     }
 
-    private static void run(Activity a, Device device, String host) {
-        if (!running.compareAndSet(false, true)) return;
+    static void show(Activity a, Device device) {
+        if (current != null && current.unseen == null) {
+            current.observe(a);
+            return;
+        }
+        AlertDialog.Builder dialog = new AlertDialog.Builder(a).setTitle(R.string.net_check)
+                .setNegativeButton(android.R.string.cancel, null);
+        if (current != null && current.device == device) {
+            dialog.setMessage(a.getString(R.string.net_previous, current.unseen)).show();
+            current = null;
+            return;
+        }
+        if (!device.installed(a)) {
+            dialog.setMessage(host(a) + a.getString(R.string.net_not_running)).show();
+            return;
+        }
+        dialog.setMessage(host(a) + a.getString(R.string.net_consent, device.system))
+                .setPositiveButton(R.string.net_run, (d, w) -> run(a, device)).show();
+    }
+
+    private void observe(Activity a) {
         AlertDialog dialog = new AlertDialog.Builder(a).setTitle(R.string.net_check)
-                .setMessage(host + "\n\n" + a.getString(R.string.net_in_progress))
+                .setMessage(host(a) + a.getString(R.string.net_in_progress, device.system))
                 .setPositiveButton(android.R.string.ok, null).show();
-        Context app = a.getApplicationContext();
+        dialog.setOwnerActivity(a);
+        dialogs.add(new WeakReference<>(dialog));
+    }
+
+    private static void run(Activity a, Device device) {
+        if (current != null && current.unseen == null) {
+            current.observe(a);
+            return;
+        }
+        current = new NetworkCheck(device);
+        current.observe(a);
+        current.start(a.getApplicationContext());
+    }
+
+    private void start(Context app) {
         new Thread(() -> {
             String result;
             try {
                 result = check(app, device);
             } catch (IOException | ErrnoException | RuntimeException e) {
                 result = app.getString(R.string.net_unavailable);
-            } finally {
-                running.set(false);
             }
-            String message = host + "\n\n" + result;
-            a.runOnUiThread(() -> {
-                if (!a.isFinishing() && !a.isDestroyed() && dialog.isShowing()) dialog.setMessage(message);
-            });
+            String guest = result;
+            new Handler(Looper.getMainLooper()).post(() -> finish(host(app) + guest));
         }, "guest network check").start();
+    }
+
+    private void finish(String message) {
+        boolean shown = false;
+        for (WeakReference<AlertDialog> ref : dialogs) {
+            AlertDialog dialog = ref.get();
+            if (dialog == null || !dialog.isShowing()) continue;
+            Activity a = dialog.getOwnerActivity();
+            if (a == null || a.isDestroyed() || a.isFinishing()) continue;
+            dialog.setMessage(message);
+            shown = true;
+        }
+        dialogs.clear();
+        if (shown) current = null;
+        else unseen = message;
     }
 
     private static String check(Context c, Device device) throws IOException, ErrnoException {
@@ -98,7 +142,7 @@ final class NetworkCheck {
     }
 
     private static String report(Context c, String system, String codes) {
-        if ("B".equals(codes)) return c.getString(R.string.net_in_progress);
+        if ("B".equals(codes)) return c.getString(R.string.net_busy, system);
         String stages = NetworkReport.stages(codes);
         if (stages == null) return c.getString(R.string.net_unavailable);
         return c.getString(R.string.net_report, system, status(c, stages.charAt(0)),

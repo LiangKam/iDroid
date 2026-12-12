@@ -11,7 +11,9 @@
     <string name="net_run">Run check</string>
     <string name="net_not_running">Guest not tested. Start the selected system and try again.</string>
     <string name="net_unavailable">No guest result. Check that the guest is running the current version of the iDroid helper.</string>
-    <string name="net_in_progress">Guest check in progress…</string>
+    <string name="net_in_progress">Checking %s…</string>
+    <string name="net_busy">A previous check is still running in %s. Try again later.</string>
+    <string name="net_previous">Previous check\n\n%s</string>
     <string name="net_report">%1$s · example.com\nInterface (en0 IPv4) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
     <string name="net_ok">Passed</string>
     <string name="net_failed">Failed</string>
