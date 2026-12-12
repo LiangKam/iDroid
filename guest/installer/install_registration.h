@@ -17,13 +17,12 @@ static BOOL matchesInstallRecord(NSString* expected, NSString* build, NSString* 
          stat(registered.fileSystemRepresentation, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
 }
 
-static inline BOOL registeredAt(NSString* ident, NSString* path) {
+static inline BOOL registeredAt(NSString* ident, NSString* path, NSDictionary* info) {
   Class cls = NSClassFromString(@"LSApplicationProxy");
   if (![cls respondsToSelector:@selector(applicationProxyForIdentifier:)]) return NO;
   LSApplicationProxy* proxy = [cls applicationProxyForIdentifier:ident];
   if (![proxy respondsToSelector:@selector(bundleIdentifier)] || ![proxy.bundleIdentifier isEqual:ident] ||
       ![proxy respondsToSelector:@selector(bundleURL)] || !proxy.bundleURL.isFileURL) return NO;
-  NSDictionary* info = [NSDictionary dictionaryWithContentsOfFile:[path stringByAppendingPathComponent:@"Info.plist"]];
   if (![info[@"CFBundleIdentifier"] isEqual:ident]) return NO;
   id build = info[@"CFBundleVersion"];
   if (build && ![build isKindOfClass:NSString.class]) return NO;

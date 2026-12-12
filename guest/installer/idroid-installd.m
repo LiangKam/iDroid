@@ -145,13 +145,13 @@ static NSString* signingIdentifier(NSString* path, NSMutableDictionary<NSString*
   return path.lastPathComponent;
 }
 
-static RegisterBundle const rebuildRegistration = ^BOOL(NSString* ident, NSString* path, BOOL required) {
+static RegisterBundle const rebuildRegistration = ^BOOL(NSString* ident, NSString* path, BOOL required, NSDictionary* info) {
   LSApplicationWorkspace* ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
   NSDate* t0 = [NSDate date];
   BOOL rebuilt = [ws _LSPrivateRebuildApplicationDatabasesForSystemApps:YES internal:NO user:NO];
   BOOL present = [ws applicationIsInstalled:ident];
   NSLog(@"%@ LaunchServices rebuilt=%d present=%d in %.1f s", ident, rebuilt, present, -t0.timeIntervalSinceNow);
-  return rebuilt && (present ? path && registeredAt(ident, path) : !required);
+  return rebuilt && (present ? path && registeredAt(ident, path, info) : !required);
 };
 
 // Once the bundle is safe, retire the whole job in one rename. A crash while removing
@@ -171,7 +171,7 @@ static BOOL retireInstall(NSString* entry) {
 
 static NSString* recoverInstall(NSString* entry, NSString** name, ReportInstall report) {
   NSString* path = [entry stringByAppendingPathComponent:@".install.plist"];
-  NSDictionary* j = regularMarker(path) ? [NSDictionary dictionaryWithContentsOfFile:path] : nil;
+  NSDictionary* j = installDictionary(path);
   NSString* ident = j[@"id"];
   if (![ident isKindOfClass:NSString.class] || !ident.length) {
     report(@"recovery", nil);
@@ -268,7 +268,7 @@ static NSString* installEntry(NSString* entry, NSString** name, NSSet* blocked, 
     return [NSString stringWithFormat:@"No container for it: %@", err.localizedDescription];
   LSApplicationWorkspace* ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
   return replaceInstall(entry, bundle.path, bundleID, apps[0], [ws applicationIsInstalled:bundleID],
-                        rebuildRegistration, report);
+                        info, rebuildRegistration, report);
 }
 
 static void processClaim(NSString* entry, NSMutableSet* blocked) {
@@ -278,7 +278,7 @@ static void processClaim(NSString* entry, NSMutableSet* blocked) {
   if (deferred) return;  // Leave the entire input intact for the next scan.
   if (!retireInstall(entry)) {
     NSString* journal = [entry stringByAppendingPathComponent:@".install.plist"];
-    NSString* ident = regularMarker(journal) ? [NSDictionary dictionaryWithContentsOfFile:journal][@"id"] : nil;
+    NSString* ident = installDictionary(journal)[@"id"];
     if ([ident isKindOfClass:NSString.class]) [blocked addObject:ident];
   }
   if (why) alert([NSString stringWithFormat:@"Cannot install “%@”", name], why);

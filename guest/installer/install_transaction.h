@@ -29,6 +29,13 @@ static BOOL regularMarker(NSString *path) {
   struct stat st;
   return lstat(path.fileSystemRepresentation, &st) == 0 && S_ISREG(st.st_mode);
 }
+// 兼容二进制和 XML。客体的 dictionaryWithContentsOfFile: 读 XML 可能返回 nil。
+static NSDictionary *installDictionary(NSString *path) {
+  NSData *data = regularMarker(path) ? [NSData dataWithContentsOfFile:path] : nil;
+  id plist = data ? [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable
+                                                              format:NULL error:nil] : nil;
+  return [plist isKindOfClass:NSDictionary.class] ? plist : nil;
+}
 static BOOL markInstall(NSString *entry, NSString *marker) {
   return [[NSData data] writeToFile:[entry stringByAppendingPathComponent:marker] atomically:YES];
 }
@@ -41,7 +48,7 @@ static BOOL claimInstall(NSString *drop, NSString *entry) {
   return NO;
 }
 
-typedef BOOL (^RegisterBundle)(NSString *bundleID, NSString *expectedPath, BOOL required);
+typedef BOOL (^RegisterBundle)(NSString *bundleID, NSString *expectedPath, BOOL required, NSDictionary *info);
 typedef void (^ReportInstall)(NSString *stage, NSString *detail);
 
 // Write the recovery record before either rename. A committed entry never rolls back.
@@ -71,11 +78,12 @@ static BOOL restoreInstall(NSString *entry, NSDictionary *journal, NSString *dir
     if (old.length && !moveAside(backup, original)) return NO;
   }
   // Data containers are never part of the transaction.
-  return rebuild(ident, old.length ? original : nil, [journal[@"registered"] boolValue]);
+  NSDictionary *info = old.length ? installDictionary([original stringByAppendingPathComponent:@"Info.plist"]) : nil;
+  return rebuild(ident, old.length ? original : nil, [journal[@"registered"] boolValue], info);
 }
 
 static NSString *replaceInstall(NSString *entry, NSString *dir, NSString *ident, NSString *next,
-                                BOOL registered, RegisterBundle rebuild,
+                                BOOL registered, NSDictionary *info, RegisterBundle rebuild,
                                 ReportInstall report) {
   NSFileManager *fm = NSFileManager.defaultManager;
   NSArray *files = [fm contentsOfDirectoryAtPath:dir error:nil];
@@ -93,7 +101,9 @@ static NSString *replaceInstall(NSString *entry, NSString *dir, NSString *ident,
   NSString *dest = [dir stringByAppendingPathComponent:next];
   NSDictionary *journal = @{@"old":old, @"next":next, @"id":ident, @"container":dir.lastPathComponent,
                             @"registered":@(registered)};
-  if (!absent(backup) || !absent(journalPath) || ![journal writeToFile:journalPath atomically:YES])
+  NSData *record = [NSPropertyListSerialization dataWithPropertyList:journal format:NSPropertyListBinaryFormat_v1_0
+                                                            options:0 error:nil];
+  if (!absent(backup) || !absent(journalPath) || ![record writeToFile:journalPath atomically:YES])
     return @"Cannot save the installation journal.";
   report(@"moving", nil);
   NSString *why = nil;
@@ -103,7 +113,7 @@ static NSString *replaceInstall(NSString *entry, NSString *dir, NSString *ident,
     why = @"Cannot move the new app into its container.";
   } else {
     report(@"registering", nil);
-    if (!rebuild(ident, dest, YES)) why = @"LaunchServices did not register the app.";
+    if (!rebuild(ident, dest, YES, info)) why = @"LaunchServices did not register the app.";
     else if (!markInstall(entry, @".committed")) why = @"Cannot record installation completion.";
     else return nil;
   }

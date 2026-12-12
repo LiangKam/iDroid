@@ -178,7 +178,7 @@ jobs:
         run: |
           mkdir -p build/host
           xcrun --sdk macosx clang -Wall -fobjc-arc -framework Foundation \
-            tests/host/InstallTransactionTest.m -o build/host/install-transaction
+            tests/guest/installtxn.m -o build/host/install-transaction
           build/host/install-transaction
       - name: Guest tests (arm64e, iOS SDK)
         run: |
