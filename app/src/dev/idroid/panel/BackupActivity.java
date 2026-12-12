@@ -159,23 +159,21 @@ public final class BackupActivity extends Activity {
         body.removeAllViews();
         progress = label(getString(R.string.backup_wait), 20);
         body.addView(new ProgressBar(this));
-        new Thread(() -> {
+        Volumes.transfers.execute(() -> {
             boolean restored = false;
             String message = getString(R.string.backup_done);
             try {
-                // Keep the same lock order as boot recovery. Both wait off the UI thread.
+                // 等待先前的 IPA 任务时不持有内核锁，离线操作期间才阻止启动和切换设备。
                 synchronized (Kernel.class) {
-                    synchronized (Volumes.TRANSFER) {
-                        if (Device.current(this) != Device.PHONE || DownloadService.running())
-                            throw new IOException(getString(R.string.settings_device_busy));
-                        Kernel.offline(this);
-                        Volumes.recover(home);
-                        if (op == SWITCH) Volumes.select(home, id);
-                        else {
-                            transfer(op, uri, password);
-                            restored = op == RESTORE;
-                            if (op == LOAD || op == CLONE) Volumes.add(home, id);
-                        }
+                    if (Device.current(this) != Device.PHONE || DownloadService.running())
+                        throw new IOException(getString(R.string.settings_device_busy));
+                    Kernel.offline(this);
+                    Volumes.recover(home);
+                    if (op == SWITCH) Volumes.select(home, id);
+                    else {
+                        transfer(op, uri, password);
+                        restored = op == RESTORE;
+                        if (op == LOAD || op == CLONE) Volumes.add(home, id);
                     }
                 }
             } catch (Exception e) { message = getString(R.string.backup_error, e.getMessage()); }
@@ -205,7 +203,7 @@ public final class BackupActivity extends Activity {
                             finish();
                         }).show();
             });
-        }, "offline backup").start();
+        });
     }
 
     @Override public void onBackPressed() { if (!working) super.onBackPressed(); }

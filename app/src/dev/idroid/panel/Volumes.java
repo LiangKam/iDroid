@@ -8,11 +8,13 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.StandardCopyOption;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** Inactive volumes live outside the guest root. Only the active one occupies private/var. */
 final class Volumes {
     // Long transfers serialize with one another. Boot only takes the short journal lock.
-    static final Object TRANSFER = new Object();
+    static final ExecutorService transfers = Executors.newSingleThreadExecutor();
     static File store(File home) { return new File(home, "profiles"); }
 
     static String name(String value) throws IOException {
