@@ -32,6 +32,7 @@
 #include <unistd.h>
 
 #include "adhoc_sign.h"
+#import "install_registration.h"
 
 @interface LSApplicationWorkspace : NSObject
 + (instancetype)defaultWorkspace;
@@ -140,25 +141,33 @@ static BOOL installReceipt(NSString* entry, NSString* stage, NSString* detail) {
   return [text writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 
+// A crash after the receipt rename but before inbox cleanup leaves a completed job.
+static BOOL completedInstall(NSString* entry) {
+  NSString* dir = [kInbox stringByAppendingPathComponent:@".results"];
+  NSString* file = [dir stringByAppendingPathComponent:entry.lastPathComponent];
+  struct stat st;
+  if (lstat(dir.fileSystemRepresentation, &st) != 0 || !S_ISDIR(st.st_mode) ||
+      lstat(file.fileSystemRepresentation, &st) != 0 || !S_ISREG(st.st_mode)) return NO;
+  int fd = open(file.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+  if (fd < 0) return NO;
+  char buf[32] = {0};
+  ssize_t n = read(fd, buf, sizeof buf - 1);
+  close(fd);
+  if (n <= 0) return NO;
+  return !strncmp(buf, "installed\n", 10) || !strncmp(buf, "invalid\n", 8) ||
+         !strncmp(buf, "failed\n", 7) || !strncmp(buf, "restored\n", 9);
+}
+
 static NSString* installPayload(NSString* entry, NSString** name, BOOL* registering);
 
 static NSString* installEntry(NSString* entry, NSString** name) {
   if (!trackedInstall(entry)) return installPayload(entry, name, NULL);
+  if (completedInstall(entry)) return nil;
   installReceipt(entry, @"checking", nil);
   BOOL registering = NO;
   NSString* why = installPayload(entry, name, &registering);
   NSString* outcome = why ? (registering ? @"failed" : @"invalid") : @"installed";
-  if (why) {
-    // A transactional installer can supply a more specific failure. Only the
-    // installer result may report success, never the optional progress file.
-    NSString* path = [entry stringByAppendingPathComponent:@".phase"];
-    struct stat st;
-    if (lstat(path.fileSystemRepresentation, &st) == 0 && S_ISREG(st.st_mode) && st.st_size < 32) {
-      NSString* phase = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
-      if ([phase isEqual:@"restored"] || [phase isEqual:@"recovery"]) outcome = phase;
-    }
-    NSLog(@"Cannot install %@: %@", *name, why);
-  }
+  if (why) NSLog(@"Cannot install %@: %@", *name, why);
   // If the final receipt cannot be stored, retain the original on-screen error.
   return installReceipt(entry, outcome, why) ? nil : why;
 }
@@ -251,9 +260,12 @@ static NSString* installPayload(NSString* entry, NSString** name, BOOL* register
 
   LSApplicationWorkspace* ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
   NSDate* t0 = [NSDate date];
-  [ws _LSPrivateRebuildApplicationDatabasesForSystemApps:YES internal:NO user:NO];
+  BOOL rebuilt = [ws _LSPrivateRebuildApplicationDatabasesForSystemApps:YES internal:NO user:NO];
   NSLog(@"%@ installed, LaunchServices rebuilt in %.1f s", bundleID, -t0.timeIntervalSinceNow);
-  return [ws applicationIsInstalled:bundleID] ? nil : @"LaunchServices did not register it.";
+  if (![ws applicationIsInstalled:bundleID]) return @"LaunchServices did not register it.";
+  if (registering && (!rebuilt || !registeredAt(bundleID, [bundle.path stringByAppendingPathComponent:apps[0]])))
+    return @"LaunchServices did not confirm the new app.";
+  return nil;
 }
 
 // Installs every whole entry of the inbox, oldest first (names start with the time).

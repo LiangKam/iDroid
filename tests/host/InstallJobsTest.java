@@ -18,6 +18,28 @@ public final class InstallJobsTest {
         File home = Files.createTempDirectory("ipa-job-test").toFile();
         try {
             InstallJobs store = new InstallJobs(home);
+            File staged = new File(store.inbox, "malformed.part");
+            check(InstallJobs.payloadFile(staged, "iTunesMetadata.plist") == null);
+            check(InstallJobs.payloadFile(staged, "Payload/Reader.app/Info.plist")
+                    .equals(new File(staged, "Payload/Reader.app/Info.plist").getCanonicalFile()));
+            for (String name : new String[]{"Payload/../.phase", "Payload/../Payload2/data", "Payload/../../other"}) {
+                try {
+                    InstallJobs.payloadFile(staged, name);
+                    throw new AssertionError(name);
+                } catch (IOException expected) { }
+            }
+            InstallJobs.Job large = new InstallJobs.Job(InstallJobs.newId(), "large.ipa");
+            File failed = new File(store.inbox, large.id + ".part");
+            write(new File(failed, "Payload/App.app/partial"), "partial");
+            File badStatus = new File(home, "root/private/var/idroid/install-jobs/" + large.id + ".tmp");
+            write(new File(badStatus, "busy"), "simulate unavailable status");
+            try {
+                store.fail(large, failed, "out of space");
+                throw new AssertionError("expected a failed write");
+            } catch (IOException expected) {
+                check(!failed.exists());
+            }
+            InstallJobs.deletePart(badStatus);
             String first = InstallJobs.newId(), second = InstallJobs.newId();
             check(first.compareTo(second) < 0);
             InstallJobs.Job a = new InstallJobs.Job(first, "更新\nReader.ipa");
@@ -46,7 +68,7 @@ public final class InstallJobsTest {
             check(store.list().get(1).bytes == 32768 && store.list().get(1).name.equals("更新 Reader.ipa"));
             File phase = new File(pending, ".phase");
             write(phase, "restoring");
-            check(store.list().get(0).stage.equals("restoring"));
+            check(store.list().get(0).stage.equals("waiting"));
             write(phase, "installed");
             check(store.list().get(0).stage.equals("waiting"));
             Files.delete(phase.toPath());

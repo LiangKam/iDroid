@@ -74,6 +74,21 @@ final class InstallJobs {
         Files.move(tmp.toPath(), new File(jobs, job.id).toPath(), StandardCopyOption.ATOMIC_MOVE);
     }
 
+    // 先释放解包空间，再写失败记录。磁盘已满时，状态写入本身也可能失败。
+    void fail(Job job, File staging, String reason) throws IOException {
+        if (staging != null) deletePart(staging);
+        save(job, "unpack_failed", reason);
+    }
+
+    static File payloadFile(File staging, String name) throws IOException {
+        if (!name.startsWith("Payload/") || name.equals("Payload/")) return null;
+        File root = new File(staging.getCanonicalFile(), "Payload");
+        File file = new File(staging, name).getCanonicalFile();
+        if (!file.getPath().startsWith(root.getPath() + File.separator))
+            throw new IOException("Invalid IPA payload path");
+        return file;
+    }
+
     private static String read(File f) throws IOException {
         if (!Files.isRegularFile(f.toPath(), LinkOption.NOFOLLOW_LINKS)) return "";
         byte[] buf = new byte[4096];
@@ -109,11 +124,6 @@ final class InstallJobs {
                     if (receipt.length == 2) {
                         j.stage = receipt[0];
                         j.detail = clean(receipt[1]);
-                    }
-                    if (pending && !j.finished() && !"recovery".equals(j.stage)) {
-                        String phase = read(new File(entry, ".phase"));
-                        if ("moving".equals(phase) || "registering".equals(phase) || "restoring".equals(phase))
-                            j.stage = phase;
                     }
                     // The guest writes the final receipt before retiring its entry.
                     if (!pending && !j.finished()) j.stage = "unknown";

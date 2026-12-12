@@ -83,11 +83,22 @@ final class Installer {
                     String name = displayName(app, u);
                     InstallJobs.Job j = new InstallJobs.Job(InstallJobs.newId(),
                             name != null ? name : String.valueOf(u.getLastPathSegment()));
-                    store.save(j, "queued", "");
-                    queue.put(j, u);
+                    try {
+                        store.save(j, "queued", "");
+                        queue.put(j, u);
+                    } catch (IOException | RuntimeException e) {
+                        Log.e(TAG, "Cannot queue IPA", e);
+                        toast(app, app.getString(R.string.ipa_status_error));
+                    }
                 }
-                for (Map.Entry<InstallJobs.Job, Uri> item : queue.entrySet())
-                    install(app, store, item.getKey(), item.getValue());
+                for (Map.Entry<InstallJobs.Job, Uri> item : queue.entrySet()) {
+                    try {
+                        install(app, store, item.getKey(), item.getValue());
+                    } catch (IOException | RuntimeException e) {
+                        Log.e(TAG, "Cannot save IPA result", e);
+                        toast(app, app.getString(R.string.ipa_status_error));
+                    }
+                }
                 store.recover();
             } catch (IOException | RuntimeException e) {
                 Log.e(TAG, "IPA queue unavailable", e);
@@ -99,34 +110,34 @@ final class Installer {
 
     private static void install(Context c, InstallJobs store, InstallJobs.Job job, Uri uri) throws IOException {
         File inbox = store.inbox, part = new File(inbox, job.id + ".part");
-        boolean created = false;
+        File staging = null;
+        String failure = null;
         try {
             if (!inbox.isDirectory() && !inbox.mkdirs()) throw new IOException("Cannot create inbox");
             long size = size(c, uri), free = new StatFs(inbox.getPath()).getAvailableBytes();
             if (size > free / 2) {
-                store.save(job, "unpack_failed", c.getString(R.string.ipa_no_space, Setup.bytes(size > Long.MAX_VALUE / 2 ? Long.MAX_VALUE : size * 2), Setup.bytes(free)));
-                return;
+                failure = c.getString(R.string.ipa_no_space,
+                        Setup.bytes(size > Long.MAX_VALUE / 2 ? Long.MAX_VALUE : size * 2), Setup.bytes(free));
+            } else {
+                store.save(job, "unpacking", "");
+                if (!part.mkdir()) throw new IOException("Cannot create staging directory");
+                staging = part;
+                int found = unpack(c, uri, part, store, job);
+                if (found != 0) {
+                    failure = c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, job.name);
+                } else {
+                    // 先记录等待状态再发布完整目录，避免覆盖客体刚写回的结果。
+                    store.save(job, "waiting", "");
+                    if (!part.renameTo(new File(inbox, job.id))) throw new IOException("Cannot publish IPA");
+                }
             }
-            store.save(job, "unpacking", "");
-            if (!part.mkdir()) throw new IOException("Cannot create staging directory");
-            created = true;
-            int found = unpack(c, uri, part, store, job);
-            if (found != 0) {
-                store.save(job, "unpack_failed", c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, job.name));
-                return;
-            }
-            // 先记录等待状态再发布完整目录，避免覆盖客体刚写回的结果。
-            store.save(job, "waiting", "");
-            if (!part.renameTo(new File(inbox, job.id))) throw new IOException("Cannot publish IPA");
         } catch (IOException | RuntimeException e) {
             Log.e(TAG, "Cannot unpack IPA", e);
-            store.save(job, "unpack_failed", c.getString(R.string.ipa_read_failed, job.name) +
-                    (e.getMessage() != null ? " " + e.getMessage() : ""));
-            return;
-        } finally {
-            if (created) InstallJobs.deletePart(part);
+            failure = c.getString(R.string.ipa_read_failed, job.name) +
+                    (e.getMessage() != null ? " " + e.getMessage() : "");
         }
-        wake(new File(inbox, ".wake"));
+        if (failure != null) store.fail(job, staging, failure);
+        else wake(new File(inbox, ".wake"));
     }
 
     /** Payload/ of the IPA into `to`. 0: done; -1: not a ZIP archive; 1: no Payload/ in it. */
@@ -139,10 +150,9 @@ final class Installer {
             byte[] buf = new byte[1 << 16];
             for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
                 any = true;
-                if (!e.getName().startsWith("Payload/")) continue;  // iTunesMetadata, SwiftSupport, Symbols
+                File f = InstallJobs.payloadFile(to, e.getName());
+                if (f == null) continue;
                 payload = true;
-                File f = new File(to, e.getName());
-                if (!f.getCanonicalPath().startsWith(to.getCanonicalPath() + File.separator)) continue;
                 if (e.isDirectory()) {
                     f.mkdirs();
                     continue;
