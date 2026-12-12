@@ -131,8 +131,12 @@ enum Device {
 
     /** Whether this device's firmware is installed (Kernel.hasFirmware, for any device; makes no directory). */
     boolean installed(Context c) {
-        File home = subdirectory == null ? c.getFilesDir() : new File(c.getFilesDir(), subdirectory);
-        return new File(home, "root/sbin/launchd").exists();
+        return new File(location(c), "root/sbin/launchd").exists();
+    }
+
+    /** Inspect or remove an installation without creating missing directories. */
+    File location(Context c) {
+        return subdirectory == null ? c.getFilesDir() : new File(c.getFilesDir(), subdirectory);
     }
 
     /** Landscape display geometry (w, h, ppi) for macOS matching this Android screen's aspect ratio. */
