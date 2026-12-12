@@ -59,7 +59,9 @@ final class Installer {
     }
 
     static void recover(Context c) {
-        File home = Device.PHONE.home(c);
+        Device device = Device.current(c);
+        if (!device.ios()) return;
+        File home = device.home(c);
         worker.execute(() -> {
             try { new InstallJobs(home).recover(); }
             catch (IOException e) { Log.w(TAG, "Cannot recover IPA jobs", e); }
@@ -70,12 +72,16 @@ final class Installer {
     static void handle(Activity activity, Intent intent) {
         if (intent == null || !ACTION.equals(intent.getAction()) || intent.getClipData() == null) return;
         Context app = activity.getApplicationContext();
-        File home = Device.PHONE.home(app);
+        // 固定选择时的系统目录。排队期间切换设备不会把安装包投递给另一个系统。
+        Device device = Device.current(app);
+        if (!device.ios()) return;
+        File home = device.home(app);
         ClipData clip = intent.getClipData();
         worker.execute(() -> {
             try {
                 InstallJobs store = new InstallJobs(home);
-                store.recover();
+                try { store.recover(); }
+                catch (IOException e) { Log.w(TAG, "Cannot recover earlier IPA jobs", e); }
                 Map<InstallJobs.Job, Uri> queue = new LinkedHashMap<>();
                 for (int i = 0; i < clip.getItemCount(); i++) {
                     Uri u = clip.getItemAt(i).getUri();

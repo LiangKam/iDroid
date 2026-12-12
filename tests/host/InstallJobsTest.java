@@ -63,6 +63,10 @@ public final class InstallJobsTest {
             store = new InstallJobs(home);
             store.recover();
             check(!part.exists() && !legacy.exists() && unrelated.exists() && rollback.exists());
+            InstallJobs pad = new InstallJobs(new File(home, "pad"));
+            pad.save(new InstallJobs.Job(second, "Tablet.ipa"), "queued", "");
+            pad.recover();
+            check(pad.list().size() == 1 && pad.list().get(0).stage.equals("interrupted"));
             check(store.list().get(0).stage.equals("waiting"));
             check(store.list().get(1).stage.equals("interrupted"));
             check(store.list().get(1).bytes == 32768 && store.list().get(1).name.equals("更新 Reader.ipa"));

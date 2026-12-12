@@ -34,7 +34,7 @@ final class InstallHistory {
 
     private InstallHistory(Activity a) {
         activity = a;
-        jobs = new InstallJobs(Device.PHONE.home(a));
+        jobs = new InstallJobs(Device.current(a).home(a));
         scale = a.getResources().getDisplayMetrics().density;
         rows = column();
         progress = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
