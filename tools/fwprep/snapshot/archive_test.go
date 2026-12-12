@@ -5,10 +5,63 @@ import (
 	"archive/tar"
 	"bytes"
 	"crypto/rand"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/iotest"
 )
+
+func TestVerifyV1(t *testing.T) {
+	const full = "idroid-v1/iPhone14,7/24B156/full=true"
+	const data = "idroid-v1/iPhone14,7/24B156/full=false"
+	const password = "test-only"
+	dir := t.TempDir()
+	payload := make([]byte, 2*chunk+11)
+	rand.Read(payload)
+	if err := os.WriteFile(filepath.Join(dir, "file"), payload, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	for _, key := range []string{full, data} {
+		buf.Reset()
+		if err := Export(dir, key, password, &buf); err != nil {
+			t.Fatal(err)
+		}
+		// A document provider need not support seeking, or fill each read.
+		isFull, n, err := Verify(iotest.HalfReader(bytes.NewReader(buf.Bytes())), password, full, data)
+		if err != nil || isFull != (key == full) || n != int64(len(payload)) {
+			t.Fatalf("wrong verification result: %t %d %v", isFull, n, err)
+		}
+	}
+	b := buf.Bytes()
+	tampered := bytes.Clone(b)
+	tampered[chunk+60] ^= 1
+	for _, test := range []struct {
+		input       []byte
+		pw, dataKey string
+		want        error
+	}{
+		{b, "incorrect", data, ErrAuthentication},
+		{b, password, "other firmware", ErrAuthentication},
+		{b[:7], password, data, invalid},
+		{b[:50], password, data, invalid},
+		{b[:len(b)-20], password, data, invalid},
+		{b[:len(b)-1], password, data, invalid},
+		{tampered, password, data, invalid},
+		{append(bytes.Clone(b), 0), password, data, invalid},
+	} {
+		isFull, n, err := Verify(bytes.NewReader(test.input), test.pw, full, test.dataKey)
+		if !errors.Is(err, test.want) || isFull || n != 0 {
+			t.Fatalf("bad archive returned %t %d %v, want %v", isFull, n, err, test.want)
+		}
+	}
+	// Do not treat a provider error after the end marker as a clean EOF.
+	if _, _, err := Verify(io.MultiReader(bytes.NewReader(b), iotest.ErrReader(io.ErrUnexpectedEOF)), password, full, data); err == nil {
+		t.Fatal("accepted provider error")
+	}
+}
 
 func TestSnapshot(t *testing.T) {
 	d := t.TempDir()

@@ -16,7 +16,8 @@ import java.util.Arrays;
 
 public final class BackupActivity extends Activity {
     static volatile boolean busy;
-    private static final int SAVE = 101, FULL = 102, LOAD = 103, RESTORE = 104, CLONE = 105, SWITCH = 106;
+    private static final int SAVE = 101, FULL = 102, LOAD = 103, RESTORE = 104, CLONE = 105, SWITCH = 106,
+            VERIFY = 107;
     private LinearLayout body;
     private TextView progress;
     private File home;
@@ -63,6 +64,7 @@ public final class BackupActivity extends Activity {
             label(getString(DownloadService.running() ? R.string.settings_device_busy : R.string.backup_busy), 17);
             return;
         }
+        button(getString(R.string.backup_verify), v -> pick(VERIFY));
         if (!Kernel.hasFirmware(this)) {
             button(getString(R.string.restore_full), v -> pick(RESTORE));
             return;
@@ -104,7 +106,7 @@ public final class BackupActivity extends Activity {
         if (request == SAVE || request == FULL) {
             if (password != null) run(request, data.getData(), password, "");
             else label(getString(R.string.backup_error, getString(R.string.backup_password)), 16);
-        } else if (request == LOAD || request == RESTORE) confirm(request, data.getData(), null);
+        } else if (request == LOAD || request == RESTORE || request == VERIFY) confirm(request, data.getData(), null);
     }
 
     private void confirm(int op, Uri uri, String target) {
@@ -125,9 +127,10 @@ public final class BackupActivity extends Activity {
         boolean save = op == SAVE || op == FULL;
         if (save || uri != null) box.addView(pw);
         if (save) box.addView(again);
+        String title = getString(op == VERIFY ? R.string.backup_verify : R.string.backup_title);
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(target == null ? getString(R.string.backup_title) : getString(R.string.backup_switch, target))
-                .setMessage(R.string.backup_confirm).setView(box)
+                .setTitle(target == null ? title : getString(R.string.backup_switch, target))
+                .setMessage(op == VERIFY ? R.string.backup_verify_info : R.string.backup_confirm).setView(box)
                 .setNegativeButton(android.R.string.cancel, null).setPositiveButton(android.R.string.ok, null).show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String id = target == null ? name.getText().toString().trim() : target;
@@ -148,17 +151,77 @@ public final class BackupActivity extends Activity {
             if (save) {
                 exportPassword = pass;
                 pick(op);
-            } else run(op, uri, pass, id);
+            } else if (op == VERIFY) verify(uri, pass);
+            else run(op, uri, pass, id);
         });
     }
 
-    private void run(int op, Uri uri, String password, String id) {
-        if (busy || DownloadService.running() || Device.current(this) != Device.PHONE) { showMenu(); return; }
-        working = busy = true;
+    private void begin() {
+        working = true;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         body.removeAllViews();
         progress = label(getString(R.string.backup_wait), 20);
         body.addView(new ProgressBar(this));
+    }
+
+    // 只读取所选文档，不占用安装队列或内核锁，也不停止正在运行的 iOS。
+    private void verify(Uri uri, String password) {
+        begin();
+        new Thread(() -> {
+            String message;
+            try (InputStream src = getContentResolver().openInputStream(uri)) {
+                if (src == null) throw new IOException();
+                message = verifyStream(src, password);
+            } catch (Exception e) {
+                message = getString(R.string.backup_verify_read);
+            }
+            String result = message;
+            runOnUiThread(() -> {
+                working = false;
+                if (isFinishing() || isDestroyed()) return;
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                showMenu();
+                new AlertDialog.Builder(this).setTitle(R.string.backup_verify).setMessage(result)
+                        .setPositiveButton(android.R.string.ok, null).show();
+            });
+        }, "verify backup").start();
+    }
+
+    private String verifyStream(InputStream src, String password) throws IOException, InterruptedException {
+        Device phone = Device.PHONE;
+        String tool = getApplicationInfo().nativeLibraryDir + "/libfwprep.so";
+        Process p = new ProcessBuilder(tool, "backup", "verify", phone.model + "/" + phone.build)
+                .redirectErrorStream(true).start();
+        try {
+            // An invalid first block can close stdin before the provider finishes reading.
+            IOException failure = null;
+            try (OutputStream stdin = p.getOutputStream()) {
+                stdin.write((password + "\n").getBytes(StandardCharsets.UTF_8));
+                copy(src, stdin);
+            } catch (IOException e) { failure = e; }
+            String line;
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                line = reader.readLine();
+            }
+            if (p.waitFor() != 0) {
+                if ("authentication".equals(line)) return getString(R.string.backup_verify_auth, phone.build);
+                if ("invalid".equals(line)) return getString(R.string.backup_verify_invalid);
+                throw new IOException();
+            }
+            if (failure != null) throw failure;
+            if (line == null || !line.matches("(full|data) [0-9]+")) throw new IOException();
+            long bytes = Long.parseLong(line.substring(5));
+            return getString(line.startsWith("full ") ? R.string.backup_verified_full : R.string.backup_verified_data,
+                    phone.model, phone.build, Setup.bytes(bytes));
+        } finally {
+            if (p.isAlive()) p.destroy();
+        }
+    }
+
+    private void run(int op, Uri uri, String password, String id) {
+        if (busy || DownloadService.running() || Device.current(this) != Device.PHONE) { showMenu(); return; }
+        busy = true;
+        begin();
         Volumes.transfers.execute(() -> {
             boolean restored = false;
             String message = getString(R.string.backup_done);

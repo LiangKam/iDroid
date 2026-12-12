@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,9 +14,48 @@ import (
 	"idroid/tools/fwprep/snapshot"
 )
 
+func backupKey(identity string, full bool) string {
+	return fmt.Sprintf("idroid-v1/%s/full=%t", identity, full)
+}
+
+func backupPassword(in *bufio.Reader) (string, error) {
+	line, err := in.ReadString('\n')
+	if err != nil || len(line) < 9 {
+		return "", errors.New("missing password")
+	}
+	return strings.TrimSuffix(line, "\n"), nil
+}
+
+func verifyBackup(identity string, in *bufio.Reader, out io.Writer) error {
+	password, err := backupPassword(in)
+	if err != nil {
+		return err
+	}
+	full, size, err := snapshot.Verify(in, password, backupKey(identity, true), backupKey(identity, false))
+	if errors.Is(err, snapshot.ErrAuthentication) {
+		return errors.New("authentication")
+	}
+	if err != nil {
+		return errors.New("invalid")
+	}
+	kind := "data"
+	if full {
+		kind = "full"
+	}
+	_, err = fmt.Fprintln(out, kind, size)
+	return err
+}
+
 // stdin starts with the password line (never expose it in argv or logs).
-// stdout is binary for exports. The Android host stops iOS before invoking us.
+// stdout is binary for exports. Only verification may run alongside a live guest.
 func backup(args []string) error {
+	// 校验只读输入流，必须在访问系统目录和清理暂存文件之前返回。
+	if len(args) > 0 && args[0] == "verify" {
+		if len(args) != 2 {
+			return errors.New("expected verify and firmware identity")
+		}
+		return verifyBackup(args[1], bufio.NewReader(os.Stdin), os.Stdout)
+	}
 	if len(args) != 3 {
 		return errors.New("expected operation, firmware identity and kernel")
 	}
@@ -63,12 +103,11 @@ func backup(args []string) error {
 		return err
 	}
 	in := bufio.NewReader(os.Stdin)
-	line, err := in.ReadString('\n')
-	if err != nil || len(line) < 9 {
-		return errors.New("missing password")
+	password, err := backupPassword(in)
+	if err != nil {
+		return err
 	}
-	password := strings.TrimSuffix(line, "\n")
-	key := fmt.Sprintf("idroid-v1/%s/full=%t", identity, full)
+	key := backupKey(identity, full)
 	switch op {
 	case "save-full", "save-data":
 		return snapshot.Export(dir, key, password, os.Stdout)

@@ -6,6 +6,7 @@ package snapshot
 import (
 	"archive/tar"
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"crypto/aes"
 	"crypto/cipher"
@@ -26,6 +27,7 @@ import (
 const chunk = 1 << 20
 
 var invalid = errors.New("invalid or incomplete backup")
+var ErrAuthentication = errors.New("wrong password, incompatible firmware or damaged backup")
 
 // Wire format: 16-byte random salt, then records of uint32be plaintext
 // length and AES-GCM ciphertext (including tag). The nonce is the 96-bit
@@ -69,32 +71,34 @@ func (b *blocks) Write(p []byte) (int, error) {
 		}
 	}
 }
+func (b *blocks) readBlock() error {
+	var size [4]byte
+	if _, err := io.ReadFull(b.in, size[:]); err != nil {
+		return invalid
+	}
+	n := binary.BigEndian.Uint32(size[:])
+	if n > chunk {
+		return invalid
+	}
+	buf := make([]byte, int(n)+b.Overhead())
+	if _, err := io.ReadFull(b.in, buf); err != nil {
+		return invalid
+	}
+	data, err := b.Open(buf[:0], b.next(), buf, nil)
+	if err != nil {
+		return ErrAuthentication
+	}
+	b.rest, b.done = data, n == 0
+	return nil
+}
 func (b *blocks) Read(p []byte) (int, error) {
+	if len(b.rest) == 0 && !b.done {
+		if err := b.readBlock(); err != nil {
+			return 0, err
+		}
+	}
 	if b.done {
 		return 0, io.EOF
-	}
-	if len(b.rest) == 0 {
-		var size [4]byte
-		if _, err := io.ReadFull(b.in, size[:]); err != nil {
-			return 0, invalid
-		}
-		n := binary.BigEndian.Uint32(size[:])
-		if n > chunk {
-			return 0, invalid
-		}
-		buf := make([]byte, int(n)+b.Overhead())
-		if _, err := io.ReadFull(b.in, buf); err != nil {
-			return 0, invalid
-		}
-		data, err := b.Open(buf[:0], b.next(), buf, nil)
-		if err != nil {
-			return 0, errors.New("wrong password, incompatible firmware or damaged backup")
-		}
-		if n == 0 {
-			b.done = true
-			return 0, io.EOF
-		}
-		b.rest = data
 	}
 	n := copy(p, b.rest)
 	b.rest = b.rest[n:]
@@ -134,12 +138,80 @@ func Import(dir, identity, password string, in io.Reader) error {
 	}
 	b := newBlocks(password, identity, salt)
 	b.in = in
+	return readArchive(b, func(r io.Reader) error { return unpack(dir, r) })
+}
+
+// v1 没有明文类型字段。只缓存第一条密文，分别用两种类型认证，无需重开或定位文档。
+// Verify reports the type and regular file payload bytes only after checking the entire stream.
+func Verify(in io.Reader, password, fullKey, dataKey string) (full bool, size int64, err error) {
+	salt := make([]byte, 16)
+	if _, err := io.ReadFull(in, salt); err != nil {
+		return false, 0, invalid
+	}
+	var first bytes.Buffer
+	b := newBlocks(password, fullKey, salt)
+	b.in = io.TeeReader(in, &first)
+	full = true
+	if err = b.readBlock(); errors.Is(err, ErrAuthentication) {
+		full = false
+		b = newBlocks(password, dataKey, salt)
+		b.in = &first
+		err = b.readBlock()
+	}
+	if err != nil {
+		return false, 0, err
+	}
+	b.in = in
+	err = readArchive(b, func(r io.Reader) error {
+		t := tar.NewReader(r)
+		root := false
+		for {
+			h, err := t.Next()
+			if err == io.EOF && root {
+				return nil
+			}
+			if err != nil || !validPath(h.Name) {
+				return invalid
+			}
+			if !root {
+				if h.Name != "." || h.Typeflag != tar.TypeDir {
+					return invalid
+				}
+				root = true
+			} else if h.Name == "." {
+				return invalid
+			}
+			switch h.Typeflag {
+			case tar.TypeReg:
+				n, err := io.Copy(io.Discard, t)
+				if err != nil || n != h.Size || size+n < size {
+					return invalid
+				}
+				size += n
+			case tar.TypeLink:
+				if !validPath(h.Linkname) {
+					return invalid
+				}
+			case tar.TypeDir, tar.TypeSymlink:
+			default:
+				return invalid
+			}
+		}
+	})
+	if err != nil {
+		// The first record authenticated, so a later failure is not a bad password.
+		return false, 0, invalid
+	}
+	return full, size, nil
+}
+
+func readArchive(b *blocks, consume func(io.Reader) error) error {
 	z, err := gzip.NewReader(b)
 	if err != nil {
 		return err
 	}
 	defer z.Close()
-	if err = unpack(dir, z); err != nil {
+	if err = consume(z); err != nil {
 		return err
 	}
 	n, err := io.Copy(io.Discard, z)
@@ -150,7 +222,7 @@ func Import(dir, identity, password string, in io.Reader) error {
 		return invalid
 	}
 	var extra [1]byte
-	if _, err := io.ReadFull(in, extra[:]); err != io.EOF {
+	if _, err := io.ReadFull(b.in, extra[:]); err != io.EOF {
 		return invalid
 	}
 	return nil
@@ -221,6 +293,10 @@ func pack(dir string, out io.Writer) error {
 	return t.Close()
 }
 
+func validPath(name string) bool {
+	return fs.ValidPath(name) && filepath.IsLocal(name) && (os.PathSeparator != '\\' || !strings.Contains(name, "\\"))
+}
+
 // Only extract into a newly created directory. Defer guest symlinks (including
 // absolute iOS paths) until all writes and hard links have finished.
 func unpack(dir string, in io.Reader) error {
@@ -238,7 +314,7 @@ func unpack(dir string, in io.Reader) error {
 		if err != nil {
 			return err
 		}
-		if !fs.ValidPath(h.Name) || !filepath.IsLocal(h.Name) || (os.PathSeparator == '\\' && strings.Contains(h.Name, "\\")) {
+		if !validPath(h.Name) {
 			return invalid
 		}
 		p := filepath.Join(dir, h.Name)

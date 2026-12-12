@@ -14,6 +14,17 @@ chmod 700 "$data/containers/Bundle/Application/app"
 ln "$data/mobile/Library/settings" "$data/mobile/Library/hard" || echo "Hard links unavailable"
 ln -s /private/var/mobile "$data/mobile/alias"
 echo test-only | "$tool" backup save-data example unused > data.idroid
+# Verification works before setup and must not touch a staged restore or the running system.
+mkdir check check/backup.stage
+echo keep > check/backup.stage/sentinel
+(
+    cd check
+    report=$( (echo test-only; cat ../data.idroid) | "$tool" backup verify example )
+    case "$report" in "data "[0-9]*) ;; *) exit 1 ;; esac
+    if (echo incorrect; cat ../data.idroid) | "$tool" backup verify example; then exit 1; fi
+    test ! -e root
+    test "$(cat backup.stage/sentinel)" = keep
+)
 (echo test-only; cat data.idroid) | "$tool" backup restore-data example unused
 cmp "$data/containers/Bundle/Application/app" backup.stage/containers/Bundle/Application/app
 test -x backup.stage/containers/Bundle/Application/app
