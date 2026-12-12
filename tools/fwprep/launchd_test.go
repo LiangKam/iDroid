@@ -107,6 +107,9 @@ func TestDNSJob(t *testing.T) {
 		if installed && job["MachServices"].(map[string]any)[service] != true {
 			t.Fatal("bridge did not claim DNS-SD")
 		}
+		if installed && (job["RunAtLoad"] != true || job["KeepAlive"] != true) {
+			t.Fatalf("bridge does not start with the system: %#v", job)
+		}
 	}
 }
 
@@ -295,6 +298,32 @@ func TestWatchCachePatchesAreRefreshedOnce(t *testing.T) {
 		}
 		if got := stamp(root); got != c.want {
 			t.Errorf("%s cache=%v: stamp %q, want %q", c.product, c.cache, got, c.want)
+		}
+	}
+
+	// macOS roots refresh cache patches under System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld.
+	for _, hasCache := range []bool{false, true} {
+		root := mk("macOS", false)
+		if hasCache {
+			dir := filepath.Join(root, "System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "dyld_shared_cache_arm64e"), make([]byte, 4096), 0o555); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i := 0; i < 2; i++ {
+			if err := refreshMacCachePatches(root); err != nil {
+				t.Fatalf("macOS cache=%v: %v", hasCache, err)
+			}
+		}
+		want := ""
+		if hasCache {
+			want = macCachePatchVersion
+		}
+		if got := stamp(root); got != want {
+			t.Errorf("macOS cache=%v: stamp %q, want %q", hasCache, got, want)
 		}
 	}
 }

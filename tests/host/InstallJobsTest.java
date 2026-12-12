@@ -47,11 +47,12 @@ public final class InstallJobsTest {
             File source = new File(home, "Download/Reader.ipa");
             File part = new File(store.inbox, first + ".part");
             File pending = new File(store.inbox, second);
-            File rollback = new File(pending, ".previous/Info.plist");
+            File claim = new File(home, "root/private/var/mobile/Library/iDroidInstallTransactions/" + second);
+            File rollback = new File(claim, ".previous/Info.plist");
             File receipt = new File(store.inbox, ".results/" + second);
             write(source, "original");
             write(new File(part, "Payload/tmp"), "partial");
-            write(rollback, "keep");
+            write(new File(pending, "Payload/Reader.app/Info.plist"), "app");
             a.bytes = 32768;
             store.save(a, "unpacking", "");
             store.save(b, "waiting", "");
@@ -62,7 +63,7 @@ public final class InstallJobsTest {
             // Emulate another process reopening the host while iOS is still offline.
             store = new InstallJobs(home);
             store.recover();
-            check(!part.exists() && !legacy.exists() && unrelated.exists() && rollback.exists());
+            check(!part.exists() && !legacy.exists() && unrelated.exists() && pending.exists());
             InstallJobs pad = new InstallJobs(new File(home, "pad"));
             pad.save(new InstallJobs.Job(second, "Tablet.ipa"), "queued", "");
             pad.recover();
@@ -75,7 +76,11 @@ public final class InstallJobsTest {
             check(store.list().get(0).stage.equals("waiting"));
             write(phase, "installed");
             check(store.list().get(0).stage.equals("waiting"));
-            Files.delete(phase.toPath());
+            // The daemon moves the entire input out of the inbox before its first receipt.
+            check(claim.mkdirs() && pending.renameTo(new File(claim, "input")));
+            store.recover();
+            check(store.list().get(0).stage.equals("waiting"));
+            write(rollback, "keep");
             for (String stage : new String[]{"checking","moving","registering","restoring","recovery","restored"}) {
                 write(receipt, stage + "\nmessage");
                 InstallJobs.Job updated = store.list().get(0);
@@ -93,6 +98,11 @@ public final class InstallJobsTest {
             store.recover();
             check(rollback.exists() && receipt.exists() && source.exists());
             check(store.list().size() == 33);
+            // Only the daemon retires a transaction. Its receipt survives until the next trim.
+            InstallJobs.deletePart(claim);
+            check(store.list().get(32).stage.equals("restored"));
+            store.recover();
+            check(store.list().size() == 32 && !receipt.exists());
             check(new String(Files.readAllBytes(source.toPath()), StandardCharsets.UTF_8).equals("original"));
             System.out.println("InstallJobsTest passed: offline, interruption, isolation, retention and cleanup");
         } finally {

@@ -21,10 +21,11 @@ final class InstallJobs {
     private static final String STAMP = "[0-9]{8}-[0-9]{6}-[0-9]{3}";
     private static final String ID = STAMP + "-[0-9a-f-]{36}";
     final File inbox;
-    private final File jobs, results;
+    private final File jobs, results, transactions;
 
     InstallJobs(File home) {
         inbox = new File(home, "root/private/var/mobile/Media/iDroidInbox");
+        transactions = new File(home, "root/private/var/mobile/Library/iDroidInstallTransactions");
         jobs = new File(home, "root/private/var/idroid/install-jobs");
         results = new File(inbox, ".results");
     }
@@ -103,6 +104,11 @@ final class InstallJobs {
         return new String(buf, 0, n, StandardCharsets.UTF_8);
     }
 
+    // Check in handoff order: the daemon creates the transaction before moving the inbox entry.
+    private boolean published(String id) {
+        return new File(inbox, id).isDirectory() || new File(transactions, id).isDirectory();
+    }
+
     List<Job> list() {
         List<Job> all = new ArrayList<>();
         String[] ids = jobs.list();
@@ -118,8 +124,7 @@ final class InstallJobs {
                 j.stage = row[2];
                 j.detail = row[3];
                 if ("waiting".equals(j.stage)) {
-                    File entry = new File(inbox, id);
-                    boolean pending = entry.isDirectory() || new File(inbox, id + ".part").isDirectory();
+                    boolean pending = new File(inbox, id + ".part").isDirectory() || published(id);
                     String[] receipt = read(new File(results, id)).split("\n", 2);
                     if (receipt.length == 2) {
                         j.stage = receipt[0];
@@ -138,17 +143,16 @@ final class InstallJobs {
     void recover() throws IOException {
         int keep = 0;
         for (Job j : list()) {
-            File entry = new File(inbox, j.id);
             File part = new File(inbox, j.id + ".part");
             if ("queued".equals(j.stage) || "unpacking".equals(j.stage) ||
-                    ("waiting".equals(j.stage) && part.isDirectory() && !entry.exists())) {
-                if (entry.isDirectory()) save(j, "waiting", "");
+                    ("waiting".equals(j.stage) && part.isDirectory())) {
+                if (published(j.id)) save(j, "waiting", "");
                 else {
                     deletePart(part);
                     save(j, "interrupted", "");
                 }
             }
-            if (j.finished() && ++keep > 32 && !entry.exists()) {
+            if (j.finished() && ++keep > 32 && !published(j.id)) {
                 Files.deleteIfExists(new File(jobs, j.id).toPath());
                 Files.deleteIfExists(new File(results, j.id).toPath());
             }
