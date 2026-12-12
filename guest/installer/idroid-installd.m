@@ -263,7 +263,7 @@ static NSString* installPayload(NSString* entry, NSString** name, BOOL* register
   BOOL rebuilt = [ws _LSPrivateRebuildApplicationDatabasesForSystemApps:YES internal:NO user:NO];
   NSLog(@"%@ installed, LaunchServices rebuilt in %.1f s", bundleID, -t0.timeIntervalSinceNow);
   if (![ws applicationIsInstalled:bundleID]) return @"LaunchServices did not register it.";
-  if (registering && (!rebuilt || !registeredAt(bundleID, [bundle.path stringByAppendingPathComponent:apps[0]])))
+  if (registering && (!rebuilt || !registeredAt(bundleID, [bundle.path stringByAppendingPathComponent:apps[0]], info)))
     return @"LaunchServices did not confirm the new app.";
   return nil;
 }
