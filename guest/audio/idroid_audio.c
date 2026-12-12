@@ -238,6 +238,9 @@ static OSStatus put_array(const void* items, UInt32 count, UInt32 item_size, UIn
   return kAudioHardwareNoError;
 }
 
+// 只有宿主的两个通道都就绪才发布输入设备。用户临时关掉录音时仍保留路由。
+static bool mic_available(void) { return gMic >= 0 && gDemand >= 0; }
+
 // The value of a property, or with out == NULL its size; kAudioHardwareUnknownPropertyError
 // for what the object does not have.
 static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress* a, UInt32 qualifierSize,
@@ -246,6 +249,7 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
   static const AudioObjectID kDevices[kDeviceCount] = {kObjDevice, kObjActuator, kObjInput};
   const int index = object == kObjInput || object == kObjMic || object == kObjSource ? kInput :
                     object == kObjActuator || object == kObjActuatorStream ? kActuator : kSpeaker;
+  if (index == kInput && !mic_available()) return kAudioHardwareBadObjectError;
   const CFStringRef uid = index == kInput ? kMicUID : index == kActuator ? kActuatorUID : kDeviceUID;
   const AudioStreamBasicDescription* format = index == kActuator ? &kActuatorFormat : &kFormat;
   const UInt32 channels = format->mChannelsPerFrame;
@@ -263,7 +267,8 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
         case kAudioObjectPropertyManufacturer: PUT(CFStringRef, CFSTR("iDroid"));
         case kAudioObjectPropertyOwnedObjects:
         case kAudioPlugInPropertyDeviceList:
-          return put_array(kDevices, kDeviceCount, sizeof(AudioObjectID), inSize, outSize, out);
+          return put_array(kDevices, mic_available() ? kDeviceCount : kDeviceCount - 1,
+                           sizeof(AudioObjectID), inSize, outSize, out);
         case kAudioPlugInPropertyBoxList: return put_array(kDevices, 0, sizeof(AudioObjectID), inSize, outSize, out);
         case kAudioPlugInPropertyTranslateUIDToBox: PUT(AudioObjectID, kAudioObjectUnknown);
         case kAudioPlugInPropertyTranslateUIDToDevice: {
@@ -271,7 +276,7 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
           AudioObjectID found = kAudioObjectUnknown;
           if (wanted && CFEqual(wanted, kDeviceUID)) found = kObjDevice;
           if (wanted && CFEqual(wanted, kActuatorUID)) found = kObjActuator;
-          if (wanted && CFEqual(wanted, kMicUID)) found = kObjInput;
+          if (wanted && mic_available() && CFEqual(wanted, kMicUID)) found = kObjInput;
           PUT(AudioObjectID, found);
         }
         case kAudioPlugInPropertyResourceBundle: PUT(CFStringRef, CFSTR(""));
@@ -505,7 +510,13 @@ static OSStatus Initialize(AudioServerPlugInDriverRef driver, AudioServerPlugInH
   gHostTicksPerFrame = (1e9 / kSampleRate) * tb.denom / tb.numer;
   signal(SIGPIPE, SIG_IGN);
   gMic = open_pipe("/private/var/idroid-mic-pcm", O_RDONLY);
-  gDemand = open_pipe("/private/var/idroid-mic-demand", O_RDWR);
+  if (gMic >= 0) {
+    gDemand = open_pipe("/private/var/idroid-mic-demand", O_RDWR);
+    if (gDemand < 0) {
+      close(gMic);
+      gMic = -1;
+    }
+  }
   gSpeaker = open("/dev/idroid-audio", O_WRONLY | O_CLOEXEC);
   const UInt32 format[4] = {0x55414449 /* 'IDAU' */, (UInt32)kSampleRate, kChannels, 16};
   if (gSpeaker >= 0) write(gSpeaker, format, sizeof format);
@@ -550,7 +561,7 @@ static OSStatus AbortDeviceConfigurationChange(AudioServerPlugInDriverRef driver
 }
 
 static int device_index(AudioObjectID device) {
-  if (device == kObjInput) return kInput;
+  if (device == kObjInput) return mic_available() ? kInput : -1;
   return device == kObjDevice ? kSpeaker : device == kObjActuator ? kActuator : -1;
 }
 
@@ -609,7 +620,7 @@ static OSStatus GetZeroTimeStamp(AudioServerPlugInDriverRef driver, AudioObjectI
 
 static OSStatus WillDoIOOperation(AudioServerPlugInDriverRef driver, AudioObjectID device, UInt32 client,
                                   UInt32 operation, Boolean* outWillDo, Boolean* outWillDoInPlace) {
-  *outWillDo = device == kObjInput ? operation == kAudioServerPlugInIOOperationReadInput
+  *outWillDo = device == kObjInput ? mic_available() && operation == kAudioServerPlugInIOOperationReadInput
                                    : operation == kAudioServerPlugInIOOperationWriteMix;
   *outWillDoInPlace = true;
   return kAudioHardwareNoError;
@@ -627,7 +638,7 @@ static OSStatus DoIOOperation(AudioServerPlugInDriverRef driver, AudioObjectID d
     // 实时线程不等待宿主，缺失的帧补静音。
     size_t size = (size_t)frames * kBytesPerFrame;
     memset(mainBuffer, 0, size);
-    if (gDemand >= 0 && gMic >= 0) {
+    if (mic_available()) {
       write(gDemand, "R", 1);
       read(gMic, mainBuffer, size);
     }
