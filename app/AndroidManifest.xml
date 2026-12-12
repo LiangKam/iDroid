@@ -64,7 +64,6 @@
         <service
             android:name=".GuestAlerts"
             android:exported="false"
-            android:stopWithTask="true"
             android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Relay alerts from a running local iPhone guest when enabled by the user" />

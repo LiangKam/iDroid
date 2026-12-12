@@ -25,6 +25,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -80,8 +81,16 @@ public final class GuestAlerts extends Service {
             on = false;
         }
         c.getSharedPreferences("panel", 0).edit().putBoolean(KEY, on).apply();
-        if (!on) stop(c);
-        else if (Kernel.started() && !Kernel.ended()) resume(c);
+        if (!on) {
+            stop(c);
+            return;
+        }
+        // 设置与 iPhone 面板是两个任务。只要客体在运行，关闭设置不应停止服务。
+        Context app = c.getApplicationContext();
+        new Thread(() -> {
+            if (Kernel.phoneRunning(app))
+                new Handler(android.os.Looper.getMainLooper()).post(() -> resume(app));
+        }, "check iPhone alerts").start();
     }
 
     static void stop(Context c) {
@@ -168,7 +177,7 @@ public final class GuestAlerts extends Service {
     private final Runnable checkGuest = new Runnable() {
         @Override public void run() {
             if (stopped) return;
-            if (Kernel.ended() || !permitted(GuestAlerts.this) || Device.current(GuestAlerts.this) != Device.PHONE) {
+            if (!enabled(GuestAlerts.this) || !permitted(GuestAlerts.this) || !Kernel.phoneRunning(GuestAlerts.this)) {
                 stopSelf();
                 return;
             }
@@ -222,7 +231,10 @@ public final class GuestAlerts extends Service {
                 String line;
                 while ((line = in.readLine()) != null && !stopped) {
                     String[] pair = line.split(" ");
-                    if (pair.length == 2 && pair[1].matches("[0-9a-f]{32}"))
+                    if (pair.length != 2) continue;
+                    if ("?".equals(pair[1]))
+                        now.put(pair[0], null); // 暂时不可读，保留这个来源的上次结果。
+                    else if (pair[1].matches("[0-9a-f]{32}"))
                         now.computeIfAbsent(pair[0], s -> new HashSet<>()).add(pair[1]);
                 }
             }
@@ -259,6 +271,12 @@ public final class GuestAlerts extends Service {
             for (Map.Entry<String, Set<String>> entry : now.entrySet()) {
                 String app = entry.getKey();
                 Set<String> old = known.get(app);
+                if (entry.getValue() == null) {
+                    entry.setValue(known.getOrDefault(app, Collections.emptySet()));
+                    continue;
+                }
+                // 首次快照就不可读时，第一次读成功只建立基线，不重放旧通知。
+                if (old == null && known.containsKey(app)) continue;
                 if (old != null && old.containsAll(entry.getValue())) continue;
                 if (!posted.contains(app) && posted.size() >= 20) continue;
                 Notification notification = card(CHANNEL, "iOS · " + source(app),
