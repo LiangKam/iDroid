@@ -35,8 +35,11 @@ public final class MainActivity extends Activity {
     private float sentVolume = -1;   // what the phone last told iOS
     private volatile long guestAt;   // when iOS's last came
     private PanelView panel;
+    private GuestQuickActions quickActions;
     private HomeReady homeReady;
     private boolean watch;
+    private boolean mac;
+    private MacControls macControls;
     private Thread bootWatch;  // the boot's end, if this app process started it (watchBoot)
     private int bootWatched = -1;  // the boot that watcher belongs to: a new boot gets its own
 
@@ -47,6 +50,15 @@ public final class MainActivity extends Activity {
         android.widget.FrameLayout all = new android.widget.FrameLayout(this);
         all.addView(panel);
         all.addView(watchCase = new WatchCase(this, panel, () -> link));
+        return all;
+    }
+
+    /** macOS desktop overlay around the panel: floating IME keyboard + Mac modifier bar. */
+    private android.view.View withMacControls(PanelView panel) {
+        android.widget.FrameLayout all = new android.widget.FrameLayout(this);
+        all.addView(panel);
+        macControls = new MacControls(this, () -> link);
+        all.addView(macControls);
         return all;
     }
 
@@ -74,14 +86,18 @@ public final class MainActivity extends Activity {
 
         audio = getSystemService(android.media.AudioManager.class);
         maxVolume = Math.max(1, audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC));
+        Device device = Device.current(this);
+        watch = device == Device.WATCH;
+        mac = device == Device.MAC;
+        setRequestedOrientation(mac
+                ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         panel = new PanelView(this);
         link = new PanelLink(panel, this);
         panel.setLink(link);
-        Device device = Device.current(this);
-        watch = device == Device.WATCH;
-        // The watch's system has no daemon of ours to say its face is up (PanelView waits instead).
         if (device.ios()) homeReady = new HomeReady(this, panel);
         if (watch) setContentView(withWatchCase(panel));
+        else if (mac) setContentView(withMacControls(panel));
         else if (device == Device.PAD) setContentView(panel.withZoomButton());
         else {
             setContentView(panel);
@@ -91,23 +107,40 @@ public final class MainActivity extends Activity {
         applyImmersiveMode();
         if (Build.VERSION.SDK_INT >= 34) followBackGestures();
         else if (Build.VERSION.SDK_INT >= 33) takeBack();
+        if (!watch) Installer.recover(this);
         if (savedInstanceState == null) Installer.handle(this, getIntent());  // IPA files (InstallActivity)
+        if (device == Device.PHONE) quickActions = new GuestQuickActions(this);
+        if (savedInstanceState == null) handleQuickActions(getIntent());
         UpdateCheck.onLaunch(this);  // a newer release on GitHub: offered in a dialog
     }
 
     @Override
     protected void onNewIntent(android.content.Intent intent) {
         super.onNewIntent(intent);
+        if (hasWindowFocus()) GuestClipboard.onPanelFocus(this);
         Installer.handle(this, intent);
+        handleQuickActions(intent);
     }
 
-    /** A completed back with no left-edge gesture takes iOS Home, or leaves an empty panel. */
+    private void handleQuickActions(android.content.Intent intent) {
+        if (quickActions == null || !GuestQuickActions.ACTION.equals(intent.getAction())) return;
+        if (hasWindowFocus()) quickActions.show();
+        else pendingQuickActions = true;
+    }
+
+    private boolean pendingQuickActions;
+
+    /** A completed back with no left-edge gesture closes macOS IME, takes iOS Home, or leaves the app. */
     private void backWithoutGesture() {
-        if (panel.showsIos()) {
+        if (macControls != null && macControls.isKeyboardOpen()) {
+            macControls.setKeyboardOpen(false);
+            return;
+        }
+        if (mac || !panel.showsIos()) {
+            moveTaskToBack(true);
+        } else {
             link.key(PanelLink.USAGE_HOME, true);
             link.key(PanelLink.USAGE_HOME, false);
-        } else {
-            moveTaskToBack(true);
         }
     }
 
@@ -121,8 +154,8 @@ public final class MainActivity extends Activity {
      * not known, so nothing is done rather than a Home that a swipe from the left did not ask for.
      */
     private void backUnseen() {
-        if (!panel.showsIos()) {
-            moveTaskToBack(true);
+        if (mac || !panel.showsIos()) {
+            backWithoutGesture();
             return;
         }
         int edge = panel.takenEdge();
@@ -158,9 +191,8 @@ public final class MainActivity extends Activity {
 
                     @Override
                     public void onBackStarted(BackEvent e) {
-                        // The left edge alone is iOS's: from the right, and from no edge (the
-                        // button's, as Android 16 tells it), a back ends in backWithoutGesture.
-                        fromLeft = e.getSwipeEdge() == BackEvent.EDGE_LEFT;
+                        // The left edge alone is iOS's; macOS uses Android back directly.
+                        fromLeft = !mac && e.getSwipeEdge() == BackEvent.EDGE_LEFT;
                         following = fromLeft && panel.backStart(e.getTouchX(), e.getTouchY());
                     }
 
@@ -201,6 +233,7 @@ public final class MainActivity extends Activity {
             if (e.getAction() == KeyEvent.ACTION_UP && !e.isCanceled()) backUnseen();
             return true;
         }
+        if (macControls != null && macControls.handleKeyEvent(e)) return true;
         int usage;
         switch (e.getKeyCode()) {
             case KeyEvent.KEYCODE_VOLUME_UP: usage = PanelLink.USAGE_VOLUME_UP; break;
@@ -379,6 +412,8 @@ public final class MainActivity extends Activity {
         View decor = getWindow().peekDecorView();
         if (decor != null) decor.removeCallbacks(reapplyImmersive);
         mic.focus(false);
+        pendingQuickActions = false;
+        if (quickActions != null) quickActions.close();
         super.onPause();
     }
 
@@ -386,8 +421,13 @@ public final class MainActivity extends Activity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         mic.focus(resumed && hasFocus && !isInPictureInPictureMode());
+        if (hasFocus) GuestClipboard.onPanelFocus(this);
         if (hasFocus) {
             WindowBrightness.apply(this);
+            if (pendingQuickActions) {
+                pendingQuickActions = false;
+                quickActions.show();
+            }
             applyImmersiveMode();
         } else {
             View decor = getWindow().peekDecorView();
