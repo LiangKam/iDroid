@@ -390,6 +390,87 @@ static void scan(void) {
   }
 }
 
+// 只列举当前数据卷的用户应用。沿用安装器的 plist 解析，兼容 XML 和二进制。
+static NSArray* shortcutApps(NSString* launchID) {
+  NSString* root = @"/private/var/containers/Bundle/Application";
+  NSFileManager* fm = NSFileManager.defaultManager;
+  NSMutableArray* apps = [NSMutableArray array];
+  for (NSString* folder in [fm contentsOfDirectoryAtPath:root error:nil]) {
+    if (![[NSUUID alloc] initWithUUIDString:folder]) continue;
+    NSString* dir = [root stringByAppendingPathComponent:folder];
+    if (!realDirectory(dir)) continue;
+    for (NSString* name in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+      if (!appName(name)) continue;
+      NSString* bundle = [dir stringByAppendingPathComponent:name];
+      if (!realDirectory(bundle)) continue;
+      NSDictionary* info = installDictionary([bundle stringByAppendingPathComponent:@"Info.plist"]);
+      NSString* ident = info[@"CFBundleIdentifier"];
+      if (![ident isKindOfClass:NSString.class] || !ident.length || ident.length > 255) continue;
+      // 冷启动建立目录时 LaunchServices 可能尚未就绪。仅启动时检查目标注册路径和版本。
+      if ([ident isEqualToString:launchID] && !registeredAt(ident, bundle, info)) continue;
+      NSString* title = info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"];
+      if (![title isKindOfClass:NSString.class] || !title.length || title.length > 255)
+        title = name.stringByDeletingPathExtension;
+      NSString* icon = @"";
+      for (NSString* file in [fm contentsOfDirectoryAtPath:bundle error:nil]) {
+        if ([file hasPrefix:@"AppIcon"] && [file hasSuffix:@".png"] &&
+            regularMarker([bundle stringByAppendingPathComponent:file])) {
+          icon = [@[folder, name, file] componentsJoinedByString:@"/"];
+          if ([file containsString:@"60x60"]) break;
+        }
+      }
+      [apps addObject:@{@"bundle":ident, @"title":title, @"icon":icon}];
+    }
+  }
+  return apps;
+}
+
+static void publishShortcuts(NSArray* apps) {
+  mkdir("/private/var/idroid", 0755);
+  NSData* data = [NSJSONSerialization dataWithJSONObject:apps options:0 error:nil];
+  [data writeToFile:@"/private/var/idroid/shortcut-apps.json" atomically:YES];
+}
+
+// P 只负责唤醒。启动目标必须由 Android 写入独立管道，并再次核对当前注册的应用。
+static void launchShortcut(int fd) {
+  char bytes[4096];
+  ssize_t n;
+  do { n = read(fd, bytes, sizeof bytes); } while (n < 0 && errno == EINTR);
+  if (n <= 0) return;
+  NSString* input = [[NSString alloc] initWithBytes:bytes length:n encoding:NSASCIIStringEncoding];
+  NSArray* lines = [input componentsSeparatedByString:@"\n"];
+  if (lines.count < 2) return;
+  // 快速连续点击时 Android 只等待最后一个请求的回执。
+  NSArray* request = [lines[lines.count - 2] componentsSeparatedByString:@" "];
+  if (request.count != 3 || ![[NSUUID alloc] initWithUUIDString:request[0]]) return;
+  double age = NSDate.date.timeIntervalSince1970 - [request[1] doubleValue];
+  if (!(age >= -2 && age <= 10)) return;
+  NSString* ident = request[2];
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY);
+  });
+  NSArray* apps = shortcutApps(ident);
+  publishShortcuts(apps);
+  NSString* status = @"missing";
+  for (NSDictionary* app in apps) {
+    if (![app[@"bundle"] isEqualToString:ident]) continue;
+    LSApplicationWorkspace* ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
+    if (![ws applicationIsInstalled:ident]) break;
+    BOOL opened = [ws respondsToSelector:@selector(openApplicationWithBundleID:)] &&
+                  [ws openApplicationWithBundleID:ident];
+    if (!opened) {
+      void* framework = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_LAZY);
+      int (*launch)(CFStringRef, Boolean) = framework ? dlsym(framework, "SBSLaunchApplicationWithIdentifier") : NULL;
+      if (launch) opened = launch((__bridge CFStringRef)ident, false) == 0;
+    }
+    status = opened ? @"opened" : @"failed";
+    break;
+  }
+  [[NSString stringWithFormat:@"%@ %@", request[0], status]
+      writeToFile:@"/private/var/idroid/shortcut-result" atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
 // Only fixed actions and Settings pages are accepted.
 static void runAction(char command) {
   if (command == 'C' || command == 'N') {
@@ -441,8 +522,10 @@ static void runAction(char command) {
 
 // The host closes its writer after each action. Keep a reader alive across every
 // handover so a second writer can never drop a command into a disappearing pipe.
-static void watchControls(void) {
+static void watchControls(NSObject* installLock) {
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    int shortcuts = open("/dev/idroid-app-launch", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (shortcuts < 0) NSLog(@"shortcut pipe unavailable: %s", strerror(errno));
     const char *path = "/dev/idroid-quick-actions";
     struct pollfd p = {open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC), POLLIN, 0};
     while (p.fd >= 0) {
@@ -455,7 +538,16 @@ static void watchControls(void) {
         char commands[64];
         ssize_t n = read(p.fd, commands, sizeof commands);
         if (n < 0 && errno != EINTR && errno != EAGAIN) break;
-        for (ssize_t i = 0; i < n; ++i) @autoreleasepool { runAction(commands[i]); }
+        for (ssize_t i = 0; i < n; ++i) @autoreleasepool {
+          char command = commands[i];
+          if (command == 'R' || command == 'P') {
+            // 等本次安装或回滚完成再读应用目录，避免把临时状态写进快捷方式。
+            @synchronized (installLock) {
+              if (command == 'R') publishShortcuts(shortcutApps(nil));
+              else if (shortcuts >= 0) launchShortcut(shortcuts);
+            }
+          } else runAction(command);
+        }
       }
       if (p.revents & POLLHUP) {
         // A fresh Linux FIFO reader waits for the next writer without polling the old HUP.
@@ -467,14 +559,16 @@ static void watchControls(void) {
       }
     }
     if (p.fd >= 0) close(p.fd);
+    if (shortcuts >= 0) close(shortcuts);
     NSLog(@"guest quick action reader stopped");
   });
 }
 
 int main(void) {
   @autoreleasepool {
-    watchControls();
     watchHome();  // first: SpringBoard may finish while the inbox is scanned
+    NSObject* installLock = [NSObject new];
+    watchControls(installLock);
     dlopen("/System/Library/PrivateFrameworks/MobileContainerManager.framework/MobileContainerManager", RTLD_NOW);
     [NSFileManager.defaultManager createDirectoryAtPath:kInbox withIntermediateDirectories:YES attributes:nil error:nil];
     NSString* wake = [kInbox stringByAppendingPathComponent:@".wake"];
@@ -486,13 +580,20 @@ int main(void) {
     // Read and write: there is always a writer (this), so a read waits instead of ending.
     int fd = open(wake.fileSystemRepresentation, O_RDWR | O_CLOEXEC);
     if (fd < 0) NSLog(@"%@: %s; looking every 10 s", wake, strerror(errno));
+    BOOL refresh = YES;
     while (true) {
-      scan();
+      @autoreleasepool {
+        @synchronized (installLock) {
+          scan();
+          if (refresh) publishShortcuts(shortcutApps(nil));
+        }
+      }
       char buf[64];
       if (fd < 0) sleep(10);
       else {
         ssize_t n = read(fd, buf, sizeof buf);
         if (n < 0 && errno != EINTR) return 1;  // launchd starts it again
+        refresh = n > 0 && memchr(buf, '\n', n) != NULL;
         // An explicit request can only open our own app. Text never travels via the IPA inbox.
         if (n > 0 && memchr(buf, 'C', n)) @autoreleasepool {
           LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];

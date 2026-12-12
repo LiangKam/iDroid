@@ -1,0 +1,28 @@
+name: Navigation 0.6 guest components
+on:
+  push:
+    branches: [nav-v06-guest]
+    paths: ['guest/installer/**', 'guest/audio/**', '.github/workflows/guest-navigation.yml']
+permissions:
+  contents: read
+jobs:
+  helper:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+      - name: Exercise installer rollback with temporary bundles
+        run: |
+          xcrun --sdk macosx clang -Wall -fobjc-arc -framework Foundation tests/guest/installtxn.m -o /tmp/install-transaction-test
+          /tmp/install-transaction-test
+      - run: scripts/build-installer.sh
+      - run: scripts/build-audio.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: guest-navigation-helper
+          path: |
+            build/guest-installer/idroid-installd
+            build/guest-audio/iDroidAudio.driver/
+          if-no-files-found: error
+          retention-days: 2
