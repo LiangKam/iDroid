@@ -154,6 +154,8 @@ public final class SettingsActivity extends Activity {
         }
         if (Device.current(this) == Device.PHONE) {
             row(g, getString(R.string.ipa_pick), getString(R.string.ipa_pick_detail), v -> InstallActivity.pick(this));
+            row(g, getString(R.string.ipa_history), getString(R.string.ipa_history_detail),
+                    v -> InstallHistory.show(this));
         }
         if (Device.current(this) == Device.PHONE && MainActivity.hasPip(this)) {
             android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);

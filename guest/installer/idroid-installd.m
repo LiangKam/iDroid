@@ -6,7 +6,7 @@
 // /private/var/mobile/Media/iDroidInbox/NAME (as NAME.part, renamed when whole), then writes
 // a byte to the FIFO .wake there. This daemon waits on that FIFO and installs every whole
 // entry of the inbox, oldest first; also when it starts, for what came while iOS was not
-// running. An entry is gone afterwards; an app that cannot be installed is said in an alert.
+// running. Tracked jobs report to Android. Other senders see failures in an iOS alert.
 //
 // How an app is installed: iOS 27's LaunchServices registers apps only for installd, and
 // installd checks the signature an app came with (an IPA's own, or none, does not pass).
@@ -122,6 +122,47 @@ static NSURL* container(NSString* cls, NSString* bundleID, NSError** err) {
   return [[NSClassFromString(cls) containerWithIdentifier:bundleID createIfNecessary:YES existed:&existed error:err] url];
 }
 
+// Android stores a job record before publishing the payload. Preserve alerts for
+// older hosts and for files put into the inbox directly.
+static BOOL trackedInstall(NSString* entry) {
+  NSString* job = [@"/private/var/idroid/install-jobs" stringByAppendingPathComponent:entry.lastPathComponent];
+  struct stat st;
+  return lstat(job.fileSystemRepresentation, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+static BOOL installReceipt(NSString* entry, NSString* stage, NSString* detail) {
+  NSString* dir = [kInbox stringByAppendingPathComponent:@".results"];
+  if (mkdir(dir.fileSystemRepresentation, 0700) && errno != EEXIST) return NO;
+  struct stat st;
+  if (lstat(dir.fileSystemRepresentation, &st) != 0 || !S_ISDIR(st.st_mode)) return NO;
+  NSString* file = [dir stringByAppendingPathComponent:entry.lastPathComponent];
+  NSString* text = [NSString stringWithFormat:@"%@\n%@", stage, detail ?: @""];
+  return [text writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
+static NSString* installPayload(NSString* entry, NSString** name, BOOL* registering);
+
+static NSString* installEntry(NSString* entry, NSString** name) {
+  if (!trackedInstall(entry)) return installPayload(entry, name, NULL);
+  installReceipt(entry, @"checking", nil);
+  BOOL registering = NO;
+  NSString* why = installPayload(entry, name, &registering);
+  NSString* outcome = why ? (registering ? @"failed" : @"invalid") : @"installed";
+  if (why) {
+    // A transactional installer can supply a more specific failure. Only the
+    // installer result may report success, never the optional progress file.
+    NSString* path = [entry stringByAppendingPathComponent:@".phase"];
+    struct stat st;
+    if (lstat(path.fileSystemRepresentation, &st) == 0 && S_ISREG(st.st_mode) && st.st_size < 32) {
+      NSString* phase = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+      if ([phase isEqual:@"restored"] || [phase isEqual:@"recovery"]) outcome = phase;
+    }
+    NSLog(@"Cannot install %@: %@", *name, why);
+  }
+  // If the final receipt cannot be stored, retain the original on-screen error.
+  return installReceipt(entry, outcome, why) ? nil : why;
+}
+
 // The signing identifier for a Mach-O at `path`: its parent bundle's CFBundleIdentifier if
 // an Info.plist sits beside it (cached per directory), otherwise the file's own name.
 static NSString* signingIdentifier(NSString* path, NSMutableDictionary<NSString*, id>* cache) {
@@ -143,7 +184,7 @@ static NSString* signingIdentifier(NSString* path, NSMutableDictionary<NSString*
 }
 
 // Installs the entry (a directory with Payload/X.app). Returns why not, or nil when it did.
-static NSString* installEntry(NSString* entry, NSString** name) {
+static NSString* installPayload(NSString* entry, NSString** name, BOOL* registering) {
   NSFileManager* fm = NSFileManager.defaultManager;
   NSString* payload = [entry stringByAppendingPathComponent:@"Payload"];
   NSArray* apps = [[fm contentsOfDirectoryAtPath:payload error:nil]
@@ -195,6 +236,10 @@ static NSString* installEntry(NSString* entry, NSString** name) {
   if (signError) return signError;
   if (signedCount > 0) NSLog(@"%@: ad-hoc signed %u unsigned Mach-O binaries", bundleID, signedCount);
 
+  if (registering) {
+    *registering = YES;
+    installReceipt(entry, @"registering", nil);
+  }
   NSError* err = nil;
   NSURL* bundle = container(@"MCMAppContainer", bundleID, &err);
   if (!bundle || !container(@"MCMAppDataContainer", bundleID, &err))
