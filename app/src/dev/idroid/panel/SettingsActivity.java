@@ -256,6 +256,8 @@ public final class SettingsActivity extends Activity {
                                 | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
                                 | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
             });
+            row(guest, getString(R.string.nav_customize), getString(R.string.nav_customize_detail),
+                    v -> QuickEditor.show(this));
             row(guest, getString(R.string.clip_title), getString(R.string.clip_detail), v -> GuestClipboard.menu(this));
         }
         g = group(null);

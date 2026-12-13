@@ -23,4 +23,5 @@
     <string name="nav_home">回到 iOS 主屏幕</string>
     <string name="nav_apps">多任务</string>
     <string name="nav_more">更多快捷设置</string>
+    <string name="nav_notifications">通知中心</string>
 </resources>

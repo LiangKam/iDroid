@@ -41,12 +41,25 @@ final class QuickButton extends FrameLayout {
         button.setBackground(null);
         button.setPadding(0, 0, 0, 0);
         button.setImageResource(R.drawable.quick_button);
-        button.setScaleType(ImageButton.ScaleType.CENTER);
+        button.setScaleType(ImageButton.ScaleType.FIT_CENTER);
         button.setContentDescription(context.getString(R.string.nav_title));
         button.setOnClickListener(v -> show.run());
         button.setOnTouchListener(this::touch);
-        int size = Math.round(48 * density);
-        addView(button, size, size);
+        addView(button);
+    }
+
+    void apply(QuickLayout layout) {
+        // 缩小图案时仍保留至少 48dp 的点击范围，保持默认的 44dp 玻璃图案。
+        float density = getResources().getDisplayMetrics().density;
+        int size = Math.round(Math.max(48, layout.size) * density);
+        int pad = Math.round((Math.max(48, layout.size) - layout.size + 4) * density / 2);
+        button.setPadding(pad, pad, pad, pad);
+        button.setAlpha(layout.opacity / 100f);
+        LayoutParams lp = (LayoutParams)button.getLayoutParams();
+        if (lp.width != size || lp.height != size) {
+            lp.width = lp.height = size;
+            button.setLayoutParams(lp);
+        }
     }
 
     View anchor() { return button; }

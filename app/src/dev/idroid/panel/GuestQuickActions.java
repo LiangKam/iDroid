@@ -3,7 +3,6 @@ package dev.idroid.panel;
 
 import android.app.Dialog;
 import android.content.Context;
-import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
@@ -20,7 +19,6 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
-import android.widget.Button;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
@@ -37,7 +35,8 @@ final class GuestQuickActions {
     private final Ui ui;
     private final SharedPreferences prefs;
     private final SharedPreferences.OnSharedPreferenceChangeListener changed = (p, key) -> {
-        if (QuickButton.ENABLED.equals(key)) updateButton();
+        if (QuickButton.ENABLED.equals(key) || QuickLayout.SIZE.equals(key)
+                || QuickLayout.OPACITY.equals(key)) updateButton();
     };
     private QuickButton floating;
     private boolean active;
@@ -67,6 +66,7 @@ final class GuestQuickActions {
             floating = new QuickButton(activity, prefs, this::show);
             floating.attach(activity.findViewById(android.R.id.content));
         }
+        if (show) floating.apply(QuickLayout.read(activity));
         if (floating != null) floating.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
@@ -120,9 +120,13 @@ final class GuestQuickActions {
         Toast.makeText(activity, R.string.nav_unavailable, Toast.LENGTH_SHORT).show();
     }
 
-    private void guest(char command) {
+    private void perform(QuickAction action) {
+        if (action == QuickAction.MORE) {
+            page(true);
+            return;
+        }
         close();
-        if (!Installer.quickAction(activity, (byte)command)) unavailable();
+        if (!action.command.run(activity, panel)) unavailable();
     }
 
     private String network() {
@@ -173,8 +177,27 @@ final class GuestQuickActions {
         box.setMotionEventSplittingEnabled(false);
         int pad = dp(more ? 12 : 4);
         box.setPadding(pad, pad, pad, pad);
-        if (more) tools(box);
-        else navigation(box);
+        QuickLayout layout = QuickLayout.read(activity);
+        if (more) toolsHeader(box);
+        QuickAction[] slots = more ? layout.tools : layout.primary;
+        int i = 0;
+        for (int columns : more ? QuickLayout.TOOL_ROWS : QuickLayout.PRIMARY_ROWS) {
+            LinearLayout row = row(box);
+            for (int k = 0; k < columns; ++k) {
+                QuickAction action = slots[i++];
+                if (action == QuickAction.RESTART) {
+                    row.addView(new HoldPower(), cell());
+                    continue;
+                }
+                ImageButton b = button(row, action.icon, action.label, () -> perform(action), more);
+                if (columns == 1) b.getLayoutParams().width = dp(160);
+                if (action == QuickAction.CONTROL) {
+                    b.setContentDescription(activity.getString(R.string.nav_control_hint));
+                    b.setTooltipText(activity.getString(R.string.nav_control_hint));
+                    b.setOnLongClickListener(v -> { perform(QuickAction.NOTIFICATIONS); return true; });
+                }
+            }
+        }
 
         int width = dp(more ? 206 : 164);
         HorizontalScrollView horizontal = new HorizontalScrollView(activity);
@@ -188,31 +211,7 @@ final class GuestQuickActions {
         w.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
     }
 
-    private void navigation(LinearLayout box) {
-        LinearLayout top = row(box);
-        button(top, R.drawable.nav_back, R.string.nav_back, () -> {
-            close();
-            if (!panel.quickBack()) unavailable();
-        }, false);
-        button(top, R.drawable.nav_home, R.string.nav_home, () -> {
-            close();
-            if (!panel.quickHome(false)) unavailable();
-        }, false);
-        button(top, R.drawable.nav_settings, R.string.nav_more, () -> page(true), false);
-
-        LinearLayout bottom = row(box);
-        button(bottom, R.drawable.nav_assist, R.string.nav_enable_assist, () -> guest('E'), false);
-        button(bottom, R.drawable.nav_apps, R.string.nav_apps, () -> {
-            close();
-            if (!panel.quickHome(true)) unavailable();
-        }, false);
-        ImageButton control = button(bottom, R.drawable.nav_control, R.string.nav_control, () -> guest('C'), false);
-        control.setContentDescription(activity.getString(R.string.nav_control_hint));
-        control.setTooltipText(activity.getString(R.string.nav_control_hint));
-        control.setOnLongClickListener(v -> { guest('N'); return true; });
-    }
-
-    private void tools(LinearLayout box) {
+    private void toolsHeader(LinearLayout box) {
         LinearLayout top = row(box);
         button(top, R.drawable.nav_back, R.string.back, () -> page(false), false);
         TextView net = new TextView(activity);
@@ -237,28 +236,6 @@ final class GuestQuickActions {
                 if (!activity.enterSmallWindow()) unavailable();
             }, false);
         }
-
-        LinearLayout middle = row(box);
-        button(middle, R.drawable.nav_wifi, R.string.nav_wifi, () -> guest('W'), true);
-        button(middle, R.drawable.nav_location, R.string.nav_location, () -> guest('L'), true);
-        Button ipa = new Button(activity);
-        ipa.setText("IPA");
-        ipa.setTextColor(0xffffffff);
-        ipa.setContentDescription(activity.getString(R.string.ipa_pick));
-        ipa.setTooltipText(activity.getString(R.string.ipa_pick));
-        ipa.setBackground(new RippleDrawable(ColorStateList.valueOf(0x66ffffff),
-                background(17, 0x558f99a8, 0x50293442), null));
-        ipa.setOnClickListener(v -> { close(); InstallActivity.pick(activity); });
-        LinearLayout.LayoutParams tile = cell();
-        tile.width = dp(160);
-        row(box).addView(ipa, tile);
-
-        LinearLayout bottom = row(box);
-        button(bottom, R.drawable.nav_switch, R.string.nav_switch, () -> {
-            close();
-            activity.startActivity(new Intent(activity, SettingsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        }, true);
-        bottom.addView(new HoldPower(), cell());
     }
 
     private void restart() {
