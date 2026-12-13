@@ -19,9 +19,13 @@ import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -29,6 +33,7 @@ import android.widget.Toast;
 final class GuestQuickActions {
     static final String ACTION = "dev.idroid.panel.GUEST_QUICK_ACTIONS";
     private final MainActivity activity;
+    private final PanelView panel;
     private final Ui ui;
     private final SharedPreferences prefs;
     private final SharedPreferences.OnSharedPreferenceChangeListener changed = (p, key) -> {
@@ -39,7 +44,8 @@ final class GuestQuickActions {
     private Dialog dialog;
     private boolean restarting;
 
-    GuestQuickActions(MainActivity activity) {
+    GuestQuickActions(MainActivity activity, PanelView panel) {
+        this.panel = panel;
         this.activity = activity;
         ui = new Ui(activity);
         prefs = activity.getSharedPreferences("panel", Context.MODE_PRIVATE);
@@ -58,7 +64,7 @@ final class GuestQuickActions {
     private void updateButton() {
         boolean show = active && !restarting && dialog == null && QuickButton.enabled(prefs);
         if (show && floating == null) {
-            floating = new QuickButton(activity, prefs, background(24, 0xbc586273, 0xcc19212d), this::show);
+            floating = new QuickButton(activity, prefs, this::show);
             floating.attach(activity.findViewById(android.R.id.content));
         }
         if (floating != null) floating.setVisibility(show ? View.VISIBLE : View.GONE);
@@ -89,20 +95,24 @@ final class GuestQuickActions {
     private LinearLayout row(LinearLayout parent) {
         LinearLayout row = new LinearLayout(activity);
         row.setGravity(Gravity.CENTER);
+        row.setMotionEventSplittingEnabled(false);
         parent.addView(row);
         return row;
     }
 
-    private ImageButton button(LinearLayout row, int icon, int label, Runnable action) {
+    private ImageButton button(LinearLayout row, int icon, int label, Runnable action, boolean tile) {
         ImageButton b = new ImageButton(activity);
         b.setContentDescription(activity.getString(label));
         b.setTooltipText(activity.getString(label));
+        b.setPadding(0, 0, 0, 0);
         b.setImageResource(icon);
         b.setScaleType(ImageView.ScaleType.CENTER);
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x66ffffff),
-                background(17, 0x558f99a8, 0x50293442), null));
-        b.setOnClickListener(v -> { close(); action.run(); });
-        row.addView(b, cell());
+                tile ? background(17, 0x558f99a8, 0x50293442) : null, background(tile ? 17 : 24, -1, -1)));
+        b.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams small = new LinearLayout.LayoutParams(dp(48), dp(48));
+        small.setMargins(dp(2), 0, dp(2), 0);
+        row.addView(b, tile ? cell() : small);
         return b;
     }
 
@@ -111,6 +121,7 @@ final class GuestQuickActions {
     }
 
     private void guest(char command) {
+        close();
         if (!Installer.quickAction(activity, (byte)command)) unavailable();
     }
 
@@ -122,52 +133,132 @@ final class GuestQuickActions {
                 : n.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? activity.getString(R.string.nav_mobile)
                 : n.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ? activity.getString(R.string.nav_ethernet) : activity.getString(R.string.nav_network);
         if (n.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) transport += " · VPN";
-        return transport + " · " + activity.getString(n.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        return transport + "\n" + activity.getString(n.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 ? R.string.nav_online : R.string.nav_limited);
     }
 
     void show() {
-        if (restarting || (dialog != null && dialog.isShowing())) return;
+        if (!active || restarting || dialog != null) return;
         dialog = new Dialog(activity);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout box = new LinearLayout(activity);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(12), dp(12), dp(12), dp(12));
-        TextView net = new TextView(activity);
-        net.setGravity(Gravity.CENTER);
-        net.setTextColor(ui.textPrimary);
-        box.addView(net);
-        Runnable refresh = new Runnable() {
-            public void run() {
-                net.setText("Android · " + network());
-                net.postDelayed(this, 2000);
-            }
-        };
-        refresh.run();
+        dialog.setCanceledOnTouchOutside(true);
         dialog.setOnDismissListener(d -> {
-            net.removeCallbacks(refresh);
             if (d == dialog) dialog = null;
             updateButton();
         });
-        LinearLayout top = row(box);
-        button(top, R.drawable.nav_assist, R.string.nav_enable_assist, () -> guest('E'));
-        ImageButton control = button(top, R.drawable.nav_control, R.string.nav_control, () -> guest('C'));
-        control.setContentDescription(activity.getString(R.string.nav_control_hint));
-        control.setOnLongClickListener(v -> { close(); guest('N'); return true; });
-        LinearLayout middle = row(box);
-        button(middle, R.drawable.nav_wifi, R.string.nav_wifi, () -> guest('W'));
-        button(middle, R.drawable.nav_location, R.string.nav_location, () -> guest('L'));
-        LinearLayout bottom = row(box);
-        button(bottom, R.drawable.nav_switch, R.string.nav_switch,
-                () -> activity.startActivity(new Intent(activity, SettingsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
-        bottom.addView(new HoldPower(), cell());
-        dialog.setContentView(box);
         Window w = dialog.getWindow();
-        w.setBackgroundDrawable(ui.sheet(dp(24)));
-        if (Build.VERSION.SDK_INT >= 31) w.setBackgroundBlurRadius(dp(20));
-        w.setLayout(dp(206), android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        // 使用当前窗口内的坐标，分屏时不叠加屏幕偏移。关闭悬浮球后仍可从设置居中打开。
+        if (floating != null && floating.isShown() && floating.anchor().isLaidOut()) {
+            int[] xy = new int[2];
+            floating.anchor().getLocationInWindow(xy);
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.gravity = Gravity.LEFT | Gravity.TOP;
+            lp.x = xy[0];
+            lp.y = xy[1];
+            w.setAttributes(lp);
+        }
+        page(false);
+        // 先 setContentView 创建 DecorView，再让系统设置窗口模糊。
+        if (Build.VERSION.SDK_INT >= 31) w.setBackgroundBlurRadius(dp(22));
         dialog.show();
         updateButton();
+    }
+
+    private void page(boolean more) {
+        // 两页共用同一个窗口，切换时不会短暂露出悬浮球或让点按落到客体上。
+        LinearLayout box = new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setMotionEventSplittingEnabled(false);
+        int pad = dp(more ? 12 : 4);
+        box.setPadding(pad, pad, pad, pad);
+        if (more) tools(box);
+        else navigation(box);
+
+        int width = dp(more ? 206 : 164);
+        HorizontalScrollView horizontal = new HorizontalScrollView(activity);
+        horizontal.setFillViewport(true);
+        horizontal.addView(box, width, WindowManager.LayoutParams.WRAP_CONTENT);
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(horizontal);
+        dialog.setContentView(scroll);
+        Window w = dialog.getWindow();
+        w.setBackgroundDrawable(background(more ? 25 : 30, 0xcf525967, 0xdd20232b));
+        w.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
+    }
+
+    private void navigation(LinearLayout box) {
+        LinearLayout top = row(box);
+        button(top, R.drawable.nav_back, R.string.nav_back, () -> {
+            close();
+            if (!panel.quickBack()) unavailable();
+        }, false);
+        button(top, R.drawable.nav_home, R.string.nav_home, () -> {
+            close();
+            if (!panel.quickHome(false)) unavailable();
+        }, false);
+        button(top, R.drawable.nav_settings, R.string.nav_more, () -> page(true), false);
+
+        LinearLayout bottom = row(box);
+        button(bottom, R.drawable.nav_assist, R.string.nav_enable_assist, () -> guest('E'), false);
+        button(bottom, R.drawable.nav_apps, R.string.nav_apps, () -> {
+            close();
+            if (!panel.quickHome(true)) unavailable();
+        }, false);
+        ImageButton control = button(bottom, R.drawable.nav_control, R.string.nav_control, () -> guest('C'), false);
+        control.setContentDescription(activity.getString(R.string.nav_control_hint));
+        control.setTooltipText(activity.getString(R.string.nav_control_hint));
+        control.setOnLongClickListener(v -> { guest('N'); return true; });
+    }
+
+    private void tools(LinearLayout box) {
+        LinearLayout top = row(box);
+        button(top, R.drawable.nav_back, R.string.back, () -> page(false), false);
+        TextView net = new TextView(activity);
+        net.setGravity(Gravity.CENTER);
+        net.setTextColor(0xffffffff);
+        net.setTextSize(12);
+        net.setIncludeFontPadding(false);
+        top.addView(net, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        net.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            private final Runnable refresh = new Runnable() {
+                public void run() {
+                    net.setText("Android\n" + network());
+                    net.postDelayed(this, 2000);
+                }
+            };
+            public void onViewAttachedToWindow(View v) { refresh.run(); }
+            public void onViewDetachedFromWindow(View v) { net.removeCallbacks(refresh); }
+        });
+        if (MainActivity.hasPip(activity)) {
+            button(top, R.drawable.nav_pip, R.string.settings_pip, () -> {
+                close();
+                if (!activity.enterSmallWindow()) unavailable();
+            }, false);
+        }
+
+        LinearLayout middle = row(box);
+        button(middle, R.drawable.nav_wifi, R.string.nav_wifi, () -> guest('W'), true);
+        button(middle, R.drawable.nav_location, R.string.nav_location, () -> guest('L'), true);
+        Button ipa = new Button(activity);
+        ipa.setText("IPA");
+        ipa.setTextColor(0xffffffff);
+        ipa.setContentDescription(activity.getString(R.string.ipa_pick));
+        ipa.setTooltipText(activity.getString(R.string.ipa_pick));
+        ipa.setBackground(new RippleDrawable(ColorStateList.valueOf(0x66ffffff),
+                background(17, 0x558f99a8, 0x50293442), null));
+        ipa.setOnClickListener(v -> { close(); InstallActivity.pick(activity); });
+        LinearLayout.LayoutParams tile = cell();
+        tile.width = dp(160);
+        row(box).addView(ipa, tile);
+
+        LinearLayout bottom = row(box);
+        button(bottom, R.drawable.nav_switch, R.string.nav_switch, () -> {
+            close();
+            activity.startActivity(new Intent(activity, SettingsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        }, true);
+        bottom.addView(new HoldPower(), cell());
     }
 
     private void restart() {
@@ -200,6 +291,7 @@ final class GuestQuickActions {
             setContentDescription(activity.getString(R.string.nav_restart));
             setScaleType(ScaleType.CENTER);
             setBackground(background(17, 0x666f4248, 0x60382026));
+            setPadding(0, 0, 0, 0);
             setImageResource(R.drawable.nav_restart);
             setColorFilter(0xffff827c);
             // Keyboard and accessibility users confirm in a dialog instead of holding the screen.

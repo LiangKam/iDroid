@@ -3,7 +3,6 @@ package dev.idroid.panel;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.view.DisplayCutout;
 import android.view.MotionEvent;
@@ -18,6 +17,7 @@ import android.widget.ImageButton;
 final class QuickButton extends FrameLayout {
     static final String ENABLED = "quick-actions-button";
     private static final String RIGHT = "quick-actions-right", HEIGHT = "quick-actions-height";
+
     static boolean enabled(SharedPreferences prefs) {
         return prefs.getBoolean(ENABLED, true);
     }
@@ -29,7 +29,7 @@ final class QuickButton extends FrameLayout {
     private float height, downX, downY;
     private int startX, startY, x, y;
 
-    QuickButton(Context context, SharedPreferences prefs, Drawable background, Runnable show) {
+    QuickButton(Context context, SharedPreferences prefs, Runnable show) {
         super(context);
         this.prefs = prefs;
         right = prefs.getBoolean(RIGHT, true);
@@ -38,8 +38,9 @@ final class QuickButton extends FrameLayout {
         margin = Math.round(12 * density);
         slop = ViewConfiguration.get(context).getScaledTouchSlop();
         button = new ImageButton(context);
-        button.setBackground(background);
-        button.setImageResource(R.drawable.nav_assist);
+        button.setBackground(null);
+        button.setPadding(0, 0, 0, 0);
+        button.setImageResource(R.drawable.quick_button);
         button.setScaleType(ImageButton.ScaleType.CENTER);
         button.setContentDescription(context.getString(R.string.nav_title));
         button.setOnClickListener(v -> show.run());
@@ -47,6 +48,8 @@ final class QuickButton extends FrameLayout {
         int size = Math.round(48 * density);
         addView(button, size, size);
     }
+
+    View anchor() { return button; }
 
     void attach(ViewGroup parent) {
         // 和 iPad 缩放按钮一样，第一指所在的视图接收整组手势，防止第二指抢走触摸。
