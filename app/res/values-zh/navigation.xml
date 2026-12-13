@@ -24,4 +24,6 @@
     <string name="nav_apps">多任务</string>
     <string name="nav_more">更多快捷设置</string>
     <string name="nav_notifications">通知中心</string>
+    <string name="nav_location_on">iOS 定位服务已开启，轻点打开设置</string>
+    <string name="nav_location_off">iOS 定位服务已关闭，轻点打开设置</string>
 </resources>

@@ -27,6 +27,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.ArrayList;
+
 /** Guest actions shared by the settings entry and the optional panel button. */
 final class GuestQuickActions {
     static final String ACTION = "dev.idroid.panel.GUEST_QUICK_ACTIONS";
@@ -180,6 +182,7 @@ final class GuestQuickActions {
         QuickLayout layout = QuickLayout.read(activity);
         if (more) toolsHeader(box);
         QuickAction[] slots = more ? layout.tools : layout.primary;
+        ArrayList<ImageButton> locations = new ArrayList<>();
         int i = 0;
         for (int columns : more ? QuickLayout.TOOL_ROWS : QuickLayout.PRIMARY_ROWS) {
             LinearLayout row = row(box);
@@ -191,6 +194,7 @@ final class GuestQuickActions {
                 }
                 ImageButton b = button(row, action.icon, action.label, () -> perform(action), more);
                 if (columns == 1) b.getLayoutParams().width = dp(160);
+                if (action == QuickAction.LOCATION) locations.add(b);
                 if (action == QuickAction.CONTROL) {
                     b.setContentDescription(activity.getString(R.string.nav_control_hint));
                     b.setTooltipText(activity.getString(R.string.nav_control_hint));
@@ -209,6 +213,21 @@ final class GuestQuickActions {
         Window w = dialog.getWindow();
         w.setBackgroundDrawable(background(more ? 25 : 30, 0xcf525967, 0xdd20232b));
         w.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
+        // 同一页的多个定位按钮共用一次查询。未知时保持中性，不用安卓状态推断客体开关。
+        if (!locations.isEmpty()) GuestLocation.query(activity, enabled -> {
+            if (enabled == null || !box.isAttachedToWindow()) return;
+            for (ImageButton b : locations) {
+                String label = activity.getString(enabled ? R.string.nav_location_on : R.string.nav_location_off);
+                b.setContentDescription(label);
+                b.setTooltipText(label);
+                if (enabled) {
+                    b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x66ffffff),
+                            background(more ? 17 : 24, 0xff389bff, 0xff0063d9), null));
+                } else {
+                    b.setImageResource(R.drawable.nav_location_off);
+                }
+            }
+        });
     }
 
     private void toolsHeader(LinearLayout box) {

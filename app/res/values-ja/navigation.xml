@@ -24,4 +24,6 @@
     <string name="nav_apps">アプリスイッチャー</string>
     <string name="nav_more">その他のクイックアクション</string>
     <string name="nav_notifications">通知センター</string>
+    <string name="nav_location_on">iOS の位置情報サービスはオンです。設定を開く</string>
+    <string name="nav_location_off">iOS の位置情報サービスはオフです。設定を開く</string>
 </resources>
