@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
-import android.content.Intent;
 import java.util.ArrayList;
 
 /**
@@ -22,7 +21,11 @@ enum QuickAction {
         return true;
     }),
     SWITCH(R.drawable.nav_switch, R.string.nav_switch, (a, panel) -> {
-        a.startActivity(new Intent(a, SettingsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        SettingsActivity.open(a, SettingsActivity.DEVICES);
+        return true;
+    }),
+    NAVIGATION(R.drawable.quick_button, R.string.category_navigation, (a, panel) -> {
+        SettingsActivity.open(a, SettingsActivity.NAVIGATION);
         return true;
     }),
     // 固定槽位不接受普通点击指令，始终能进二级菜单，重启始终需要长按。
