@@ -18,6 +18,10 @@ import android.widget.ImageButton;
 final class QuickButton extends FrameLayout {
     static final String ENABLED = "quick-actions-button";
     private static final String RIGHT = "quick-actions-right", HEIGHT = "quick-actions-height";
+    static boolean enabled(SharedPreferences prefs) {
+        return prefs.getBoolean(ENABLED, true);
+    }
+
     private final SharedPreferences prefs;
     private final ImageButton button;
     private final int margin, slop;
