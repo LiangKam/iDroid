@@ -5,7 +5,6 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.RippleDrawable;
-import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.ImageView;
@@ -108,8 +107,8 @@ final class QuickEditor {
         TextView tile = new TextView(activity);
         tile.setGravity(Gravity.CENTER);
         tile.setTextSize(12);
-        tile.setMaxLines(2);
-        tile.setEllipsize(TextUtils.TruncateAt.END);
+        // 长翻译和大字号允许整行随文本长高，外层页面可以滚动。
+        tile.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_BALANCED);
         tile.setCompoundDrawablePadding(ui.dp(4));
         tile.setPadding(ui.dp(4), ui.dp(8), ui.dp(4), ui.dp(8));
         tile.setMinimumHeight(ui.dp(76));
