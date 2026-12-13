@@ -482,6 +482,17 @@ public final class MainActivity extends Activity {
         }
     }
 
+    @android.annotation.TargetApi(29)
+    @Override
+    public void onTopResumedActivityChanged(boolean topResumed) {
+        super.onTopResumedActivityChanged(topResumed);
+        // 分屏下两个页面可能一直处于 resumed，重新接管输入时也要恢复自动画中画。
+        if (topResumed && openingActivity) {
+            openingActivity = false;
+            updatePip();
+        }
+    }
+
     private void openCameraLink() {
         if (camera != null) return;
         try { camera = new CameraLink(this); }
