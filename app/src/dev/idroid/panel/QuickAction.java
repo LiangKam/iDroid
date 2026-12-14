@@ -8,10 +8,10 @@ import java.util.ArrayList;
  * updates. Never turn preferences into arbitrary guest commands or intents.
  */
 enum QuickAction {
-    BACK(R.drawable.nav_back, R.string.nav_back, (a, panel) -> panel.quickBack()),
-    HOME(R.drawable.nav_home, R.string.nav_home, (a, panel) -> panel.quickHome(false)),
+    BACK(R.drawable.ic_tray_back, R.string.nav_back, (a, panel) -> panel.quickBack()),
+    HOME(R.drawable.nav_home, R.string.nav_home, (a, panel) -> panel.home()),
     ASSIST(R.drawable.nav_assist, R.string.nav_enable_assist, guest('E')),
-    APPS(R.drawable.nav_apps, R.string.nav_apps, (a, panel) -> panel.quickHome(true)),
+    APPS(R.drawable.ic_tray_switcher, R.string.nav_switcher, (a, panel) -> panel.appSwitcher()),
     CONTROL(R.drawable.nav_control, R.string.nav_control, guest('C')),
     NOTIFICATIONS(R.drawable.nav_notifications, R.string.nav_notifications, guest('N')),
     WIFI(R.drawable.nav_wifi, R.string.nav_wifi, guest('W')),

@@ -77,7 +77,7 @@ final class GuestQuickActions {
     private void updateButton() {
         boolean show = active && !restarting && dialog == null && QuickButton.enabled(prefs);
         if (show && floating == null) {
-            floating = new QuickButton(activity, prefs, this::show);
+            floating = new QuickButton(activity, prefs, this::show, panel::home);
             floating.attach(activity.findViewById(android.R.id.content));
         }
         if (show) floating.apply(QuickLayout.read(activity));
