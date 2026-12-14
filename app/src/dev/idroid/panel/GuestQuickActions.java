@@ -17,6 +17,7 @@ import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.HorizontalScrollView;
@@ -58,6 +59,17 @@ final class GuestQuickActions {
         else {
             prefs.unregisterOnSharedPreferenceChangeListener(changed);
             close();
+        }
+        updateButton();
+    }
+
+    void onDensityChanged() {
+        // 密度变化不再重建 Activity。取消旧菜单的长按，按新密度恢复已保存的大小和停靠位置。
+        close();
+        if (floating != null) {
+            ViewGroup root = activity.findViewById(android.R.id.content);
+            root.removeView(floating);
+            floating = null;
         }
         updateButton();
     }
