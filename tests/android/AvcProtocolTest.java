@@ -131,10 +131,56 @@ public final class AvcProtocolTest {
         }
     }
 
+    private static ByteBuffer shortView(ByteBuffer plane) {
+        ByteBuffer copy = plane.duplicate();
+        copy.limit(copy.limit() - 1);
+        return copy;
+    }
+
+    private static void croppedP010() throws IOException {
+        AvcProtocol stream = open(hevc(SPS10));
+        int row = stream.width * 2, h = stream.height, top = 4, left = 6;
+        int yPitch = row + 32, uvPitch = row + 64;
+        int yStart = top * yPitch + left * 2, uvStart = (top / 2) * uvPitch + (left / 2) * 4;
+        ByteBuffer luma = ByteBuffer.allocateDirect(yStart + (h - 1) * yPitch + row);
+        ByteBuffer chroma = ByteBuffer.allocateDirect(uvStart + (h / 2 - 1) * uvPitch + row);
+        byte[] expected = new byte[row * (h + h / 2)];
+        for (int i = 0; i < expected.length; i += 2) {
+            expected[i] = (byte) (i << 5);
+            expected[i + 1] = (byte) (i * 13 + i / row);
+        }
+        for (int i = 0; i < h; i++) {
+            luma.position(yStart + i * yPitch);
+            luma.put(expected, i * row, row);
+        }
+        for (int i = 0; i < h / 2; i++) {
+            chroma.position(uvStart + i * uvPitch);
+            chroma.put(expected, (h + i) * row, row);
+        }
+        // 模拟裁切后的只读平面。Cb 和 Cr 从同一交错行的不同偏移开始，末行没有填充。
+        ByteBuffer y = luma.asReadOnlyBuffer(), u = chroma.asReadOnlyBuffer(), v = chroma.asReadOnlyBuffer();
+        y.position(yStart);
+        u.position(uvStart);
+        u.limit(chroma.capacity() - 2);
+        v.position(uvStart + 2);
+        byte[] dst = new byte[expected.length];
+        reject("short Y", IOException.class, () -> stream.packP010(dst, shortView(y), yPitch, u, uvPitch, v, uvPitch));
+        reject("short Cb", IOException.class, () -> stream.packP010(dst, y, yPitch, shortView(u), uvPitch, v, uvPitch));
+        reject("short Cr", IOException.class, () -> stream.packP010(dst, y, yPitch, u, uvPitch, shortView(v), uvPitch));
+        stream.packP010(dst, y, yPitch, u, uvPitch, v, uvPitch);
+        if (!Arrays.equals(dst, expected)) throw new AssertionError("cropped interleaved P010");
+    }
+
     public static void main(String[] args) throws IOException {
+        // AVC is independent. Main alone cannot guarantee Main 10 before the SPS arrives.
+        int[] masks = {0x80, 0x81, 0x80, 0x81, 0x80, 0x81, 0x82, 0x83};
+        for (int i = 0; i < masks.length; i++)
+            if (AvcProtocol.admission((i & 1) != 0, (i & 2) != 0, (i & 4) != 0) != masks[i])
+                throw new AssertionError("decoder admission " + i);
         videoRange();
         hevc();
         p010();
+        croppedP010();
         ByteBuffer data = header();
         sample(data, 1, IDR);
         sample(data, 2, SLICE);

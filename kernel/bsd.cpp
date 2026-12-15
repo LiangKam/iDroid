@@ -189,7 +189,7 @@ bool folder_provider() {
   return match;
 }
 
-Sys open_bridge(int flags, const char* name, uint8_t stream, bool decoder = false) {
+Sys open_bridge(int flags, const char* name, uint8_t stream, unsigned decoder = 0) {
   sockaddr_un address{};
   address.sun_family = AF_UNIX;
   if (snprintf(address.sun_path, sizeof(address.sun_path), "%s/../%s", path::root(), name) >=
@@ -224,7 +224,7 @@ Sys open_bridge(int flags, const char* name, uint8_t stream, bool decoder = fals
       return Sys::fail(d::err(err));
     }
     uint8_t admitted;
-    if (recv(fd, &admitted, 1, 0) != 1 || admitted != 1) {
+    if (recv(fd, &admitted, 1, 0) != 1 || !avc::admitted(admitted, decoder)) {
       close(fd);
       return Sys::fail(d::EBUSY_);
     }
@@ -382,10 +382,12 @@ Sys do_open(int64_t dirfd, uint64_t p, int dflags, int mode) {
     }
     return host(fd);
   }
-  if (avc::requested && avc::registered && !strcmp(host_path, avc::kDevice)) {
+  if (avc::requested && (!strcmp(host_path, avc::kDevice) || !strcmp(host_path, avc::kHevcDevice))) {
+    unsigned codec = !strcmp(host_path, avc::kDevice) ? avc::kAvc : avc::kHevc;
+    if (!(avc::registered.load() & codec)) return Sys::fail(d::EACCES_);
     if (strcmp(g_exe_path, avc::kService) || (lflags & O_ACCMODE) != O_RDWR)
       return Sys::fail(d::EACCES_);
-    return open_bridge(lflags | O_CLOEXEC, "avc.sock", 0, true);
+    return open_bridge(lflags | O_CLOEXEC, "avc.sock", 0, codec);
   }
   if (!strcmp(host_path, "/dev/idroid-folder")) {
     if ((lflags & O_ACCMODE) != O_RDWR || !folder_provider()) return Sys::fail(d::EACCES_);

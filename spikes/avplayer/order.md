@@ -11,7 +11,7 @@ When the selected AVC decoder advertises
 `vendor.qti-ext-dec-picture-order.enable` on Android 12 or later,
 the app requests decode order. A returned buffer still carries the
 tag of the input sample. The guest uses its original presentation time.
-The app waits up to 250 ms for the first available picture on each
+The app waits up to one second for the current picture on each
 such request, returning as soon as it arrives. If the current picture
 is still missing at the deadline, close the session so VideoToolbox
 gets a decode failure instead of waiting for a callback that needs
@@ -50,8 +50,9 @@ adb shell rmdir "$dir"
 
 The control uses the default order. On the affected decoder it exits
 with a timeout at tag 1. The second run must return each picture with
-its own tag before any later input or end-of-stream signal. The 250 ms
-timeout matches the app. The verifier maps FFmpeg output back to packets
+its own tag before any later input or end-of-stream signal. The probe keeps
+its stricter 250 ms limit. The app allows for scheduling delays when the
+screen is off and still returns immediately on output. The verifier maps FFmpeg output back to packets
 by file offset and checks both visible planes. Expect 60 matching frames
 and zero displaced tags. Also test an actual player including navigation
 to a second video. A single decoded preview cannot prove playback.

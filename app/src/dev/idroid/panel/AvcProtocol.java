@@ -7,8 +7,13 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.HashSet;
 
-/** Per-connection IAV1 (AVC) and IHV1 (HEVC) framing. All wire integers are big-endian u32. */
+/** One admission byte followed by IAV1 (AVC) or IHV1 (HEVC) framing with big-endian u32s. */
 final class AvcProtocol {
+    // 首字节与旧版的固定回复 1 区分。工厂此时没有 SPS，不能先接管再判断位深。
+    static int admission(boolean avc, boolean hevcMain, boolean hevcMain10P010) {
+        return 0x80 | (avc ? 1 : 0) | (hevcMain && hevcMain10P010 ? 2 : 0);
+    }
+
     private static final int MAX_SAMPLE = 4 * 1024 * 1024;
     private static final int MAX_PENDING = 64;
     private static final byte[] VIDEO_Y = videoLevels(235);

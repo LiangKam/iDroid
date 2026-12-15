@@ -8,8 +8,9 @@ the link. No new Android permissions or network listeners are needed.
 
 ## Enable for one test boot
 
-Build the APK from this branch. On an Android 10+ device with a compatible
-hardware decoder, use the iPhone14,7 guest (24B156). Add `--avc-decoder` for
+Build the APK from this branch. Use the iPhone14,7 guest (24B156) and
+compatible hardware (Android 10+ for AVC, Android 13+ with P010 for HEVC).
+Add `--avc-decoder` for
 H.264, `--hevc-decoder` for H.265 or both flags on separate lines
 in [files/ikernel.args](../../docs/development.md#configuring-and-inspecting-the-apps-boot)
 and start a fresh boot. Remove the flags and reboot the guest to turn them off.
@@ -90,9 +91,11 @@ grep '^frame=' build/avc/player.log | cut -d' ' -f3,4 | tr -d '\r' | diff -u bui
 Use the same player and job with the following 144-frame test clip. Set
 `pix=yuv420p` for Main or `pix=yuv420p10le` for Main 10. For 10-bit output
 add `-DPLAYER_MAIN10=1` to the clang command above and sign the rebuilt player.
-The 10-bit path requires Android 13+ and a hardware decoder that advertises
-P010 and returns readable P010 images. If either check fails after admission,
-the session fails. There is no conversion to 8-bit.
+The factory does not know the stream depth until the SPS arrives. Both HEVC
+profiles therefore stay with the original guest decoder unless Android 13+
+advertises hardware Main with flexible YUV420 and Main 10 with P010.
+AVC is checked separately. Specific dimensions, profile data and readable
+images still need to work after admission. There is no conversion to 8-bit.
 
 ```sh
 pix=yuv420p10le
@@ -177,8 +180,11 @@ survive losing its Android codec.
   Missing symbols, an absent listener or a busy slot at creation leave the
   original factory in charge. A configuration or decoding failure after that
   point is returned to VideoToolbox. There is no seamless mid-stream fallback.
-* Both codecs share one same-UID client slot. The listener sends a one-byte
-  admission acknowledgement. Wire integers are big-endian 32-bit words.
+* Both codecs share one same-UID client slot. The listener sends one byte,
+  `0x80` plus bit 0 for hardware AVC and bit 1 for hardware HEVC. The kernel
+  checks the requested codec before returning a descriptor. The legacy reply
+  of `1`, an unknown version or a missing bit leaves the guest decoder in charge.
+  Subsequent wire integers are big-endian 32-bit words.
   The header gives magic, width, height and length-prefixed parameter sets.
   IAV1 carries SPS/PPS for AVC. IHV1 carries VPS/SPS/PPS for HEVC. Optional
   prefix and suffix SEI entries in hvcC are skipped. The decoder replies with

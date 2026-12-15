@@ -147,24 +147,56 @@ final class VideoDecoderLink implements Closeable {
         if (current == peer) current = null;
     }
 
-    private void servePeer(LocalSocket peer) {
-        try (LocalSocket socket = peer) {
+    private void servePeer(LocalSocket socket) {
+        try {
             if (socket.getPeerCredentials().getUid() != android.os.Process.myUid()) return;
             socket.setSoTimeout(5000); // LocalSocket sets both SO_RCVTIMEO and SO_SNDTIMEO
             // connect() alone cannot distinguish a busy listener. Only an admitted
             // client should take over from the guest's existing decoder factory.
-            socket.getOutputStream().write(1);
+            int mask = capabilities();
+            socket.getOutputStream().write(mask);
+            if (mask == 0x80) return;
             new Session().run(socket);
         } catch (EOFException ignored) {
             // The guest can abandon a session without draining it, e.g. on a seek.
         } catch (IOException | ErrnoException | RuntimeException e) {
             if (!closed) Log.w(TAG, "Video session ended: " + e.getClass().getSimpleName());
         } finally {
-            finished(peer);
+            finished(socket);
+            try { socket.close(); } catch (IOException ignored) {}
         }
     }
 
-    static MediaCodec decoder(MediaFormat format, String mime, boolean tenBit) throws IOException {
+    // The factory runs before the stream headers are available. Only offer HEVC
+    // when both Main and Main 10 can be served. A missing capability keeps the
+    // guest factory in charge. The actual stream is checked again in decoder().
+    private static int capabilities() {
+        boolean avc = supports(MediaFormat.MIMETYPE_VIDEO_AVC, false);
+        boolean main = Build.VERSION.SDK_INT >= 33 && supports(MediaFormat.MIMETYPE_VIDEO_HEVC, false);
+        return AvcProtocol.admission(avc, main, main && supports(MediaFormat.MIMETYPE_VIDEO_HEVC, true));
+    }
+
+    private static void outputFormat(MediaFormat format, String mime, boolean tenBit) {
+        format.setInteger(MediaFormat.KEY_COLOR_FORMAT, tenBit ?
+                CodecCapabilities.COLOR_FormatYUVP010 : CodecCapabilities.COLOR_FormatYUV420Flexible);
+        if (MediaFormat.MIMETYPE_VIDEO_HEVC.equals(mime))
+            format.setInteger(MediaFormat.KEY_PROFILE, tenBit ?
+                    MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 :
+                    MediaCodecInfo.CodecProfileLevel.HEVCProfileMain);
+    }
+
+    private static boolean supports(String mime, boolean tenBit) {
+        try {
+            MediaFormat format = new MediaFormat();
+            format.setString(MediaFormat.KEY_MIME, mime);
+            outputFormat(format, mime, tenBit);
+            return select(format, mime, tenBit) != null;
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    private static String select(MediaFormat format, String mime, boolean tenBit) {
         for (MediaCodecInfo info : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
             if (info.isEncoder() || info.isAlias() || !info.isHardwareAccelerated() || info.isSoftwareOnly())
                 continue;
@@ -172,17 +204,23 @@ final class VideoDecoderLink implements Closeable {
                 if (!mime.equalsIgnoreCase(type)) continue;
                 CodecCapabilities caps = info.getCapabilitiesForType(type);
                 if (!caps.isFormatSupported(format)) continue;
-                if (tenBit) {
-                    boolean p010 = false;
-                    for (int color : caps.colorFormats)
-                        if (color == CodecCapabilities.COLOR_FormatYUVP010) p010 = true;
-                    if (!p010) continue;
-                }
+                int required = tenBit ? CodecCapabilities.COLOR_FormatYUVP010 :
+                        CodecCapabilities.COLOR_FormatYUV420Flexible;
+                boolean readable = false;
+                for (int color : caps.colorFormats)
+                    if (color == required) readable = true;
+                if (!readable) continue;
                 if (Build.VERSION.SDK_INT >= 30 && caps.isFeatureSupported(CodecCapabilities.FEATURE_LowLatency))
                     format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
-                return MediaCodec.createByCodecName(info.getName());
+                return info.getName();
             }
         }
+        return null;
+    }
+
+    static MediaCodec decoder(MediaFormat format, String mime, boolean tenBit) throws IOException {
+        String name = select(format, mime, tenBit);
+        if (name != null) return MediaCodec.createByCodecName(name);
         if (tenBit) Log.w(TAG, "No hardware HEVC decoder with advertised P010 output");
         throw new IOException("No compatible hardware decoder");
     }
@@ -244,10 +282,7 @@ final class VideoDecoderLink implements Closeable {
                 return;
             }
             MediaFormat format = MediaFormat.createVideoFormat(mime, stream.width, stream.height);
-            format.setInteger(MediaFormat.KEY_COLOR_FORMAT, stream.tenBit ?
-                    CodecCapabilities.COLOR_FormatYUVP010 : CodecCapabilities.COLOR_FormatYUV420Flexible);
-            if (stream.tenBit)
-                format.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10);
+            outputFormat(format, mime, stream.tenBit);
             format.setByteBuffer("csd-0", stream.csd0);
             if (!stream.hevc) format.setByteBuffer("csd-1", stream.pps);
             // Only this worker accesses or releases the codec. close() just wakes the socket.
@@ -297,7 +332,8 @@ final class VideoDecoderLink implements Closeable {
             // 普通请求只短等第一帧，后续取已就绪的输出。EOS 必须排空延迟帧。
             // MediaCodec may allocate its output buffers at the first IDR.
             // In decode order there is no later input to wake a slow first-picture reader.
-            long waitMs = decodeOrder || stream.submitted() == 1 ? 250 : 18;
+            // 息屏调度曾让按解码顺序输出的 AVC 超过 250 ms。上限留在客体 4 秒超时之内。
+            long waitMs = decodeOrder ? 1000 : stream.submitted() == 1 ? 250 : 18;
             deadline = SystemClock.elapsedRealtime() + (eos ? 3000 : waitMs);
             long before = delivered;
             while (!closed && !outputEos) {
@@ -305,7 +341,7 @@ final class VideoDecoderLink implements Closeable {
                 if (left <= 0) break;
                 boolean waiting = decodeOrder ? stream.awaitingLatest() : delivered == before;
                 long waitUs = eos ? 10000 : waiting ? left * 1000 : 0;
-                if (!receive(out, waitUs) && !eos) break;
+                if (!receive(out, waitUs) && !eos && !(decodeOrder && waiting)) break;
             }
             if (closed) throw new IOException("Video link closed");
             stream.checkReply(outputEos, decodeOrder);

@@ -38,6 +38,7 @@ struct Api {
   long (*send)(int, const void*, Size, int);
   long (*read)(int, void*, Size);
   int (*close)(int);
+  int (*shutdown)(int, int);
   Ref (*malloc)(Size);
   void (*free)(Ref);
   Ref (*CFRetain)(Ref);
@@ -74,6 +75,7 @@ struct Api {
     RESOLVE(send);
     RESOLVE(read);
     RESOLVE(close);
+    RESOLVE(shutdown);
     RESOLVE(malloc);
     RESOLVE(free);
     RESOLVE(CFRetain);
@@ -112,7 +114,7 @@ struct Api {
     return true;
   }
 
-  int connect() const { return open(kDevice, 2); }  // O_RDWR
+  int connect(bool hevc) const { return open(hevc ? kHevcDevice : kDevice, 2); }  // O_RDWR
 };
 
 struct Pending {
@@ -124,7 +126,7 @@ struct Video {
   Api api;
   Ref session, format;
   int fd;
-  bool stopped, hevc, primeIsCra, skipRasl;
+  bool stopped, changingFd, hevc, primeIsCra, skipRasl;
   unsigned pixelFormat, rowBytes;
   unsigned width, height, submitted, delivered;
   static constexpr Size kChunkRows = 32;
@@ -162,11 +164,35 @@ struct Video {
     v = __builtin_bswap32(v);
     return true;
   }
+  // Decode and drain own the fd. Invalidation can run concurrently, but must
+  // never close a descriptor under a blocked reader or shut down a reused fd.
+  bool cancelled() const { return __atomic_load_n(&stopped, __ATOMIC_ACQUIRE); }
+  void lockFd() {
+    while (__atomic_test_and_set(&changingFd, __ATOMIC_ACQUIRE)) asm volatile("yield");
+  }
+  void unlockFd() { __atomic_clear(&changingFd, __ATOMIC_RELEASE); }
+  void stop() {
+    __atomic_store_n(&stopped, true, __ATOMIC_RELEASE);
+    lockFd();
+    if (fd >= 0) api.shutdown(fd, 2);  // SHUT_RDWR, wake a blocked transfer
+    unlockFd();
+  }
   void close() {
-    if (fd >= 0) {
-      api.close(fd);
-      fd = -1;
-    }
+    lockFd();
+    int old = fd;
+    fd = -1;
+    unlockFd();
+    if (old >= 0) api.close(old);
+  }
+  bool reconnect() {
+    int next = api.connect(hevc);
+    if (next < 0) return false;
+    lockFd();
+    bool accept = !cancelled();
+    if (accept) fd = next;
+    unlockFd();
+    if (!accept) api.close(next);
+    return accept;
   }
 
   bool configure() {
@@ -304,8 +330,7 @@ struct Video {
   // The reply stream has no resynchronization marker. Complete previously
   // accepted tokens once and never reuse this session after a partial transfer.
   int fail(int rc, unsigned current = 0) {
-    stopped = true;
-    close();
+    stop();
     for (auto& slot : pending) {
       Pending p = slot;
       slot = {};
@@ -339,8 +364,7 @@ Video* video(Ref obj) {
 }
 int invalidate(Ref obj) {
   Video& v = *video(obj);
-  v.stopped = true;
-  v.close();
+  v.stop();
   return 0;
 }
 void finalize(Ref obj) {
@@ -354,7 +378,7 @@ void finalize(Ref obj) {
 
 int start(Ref obj, Ref session, Ref format) {
   Video& v = *video(obj);
-  if (v.stopped || v.format) return kUnsupported;
+  if (v.cancelled() || v.format) return kUnsupported;
   v.session = session;
   v.format = v.api.CFRetain(format);
   if (!v.configure()) return v.fail(kUnsupported);
@@ -396,7 +420,7 @@ bool annexB(uint8_t* bytes, Size n, bool hevc, Picture& picture) {
 int decode(Ref obj, Ref frame, Ref sample, unsigned flags, unsigned* info) {
   Video& v = *video(obj);
   if (info) *info = 0;
-  if (v.stopped || !v.format) return kFailed;
+  if (v.cancelled() || !v.format) return kFailed;
   Ref block = v.api.CMSampleBufferGetDataBuffer(sample);
   if (!block) return kBadData;
   Size n = v.api.CMBlockBufferGetDataLength(block);
@@ -417,8 +441,7 @@ int decode(Ref obj, Ref frame, Ref sample, unsigned flags, unsigned* info) {
   bool access = picture == Picture::Idr || picture == Picture::Cra;
   if (v.fd < 0) {
     if (!access && !v.prime) return v.fail(kFailed);
-    v.fd = v.api.connect();
-    if (v.fd < 0 || !v.configure()) return v.fail(kFailed);
+    if (!v.reconnect() || !v.configure()) return v.fail(kFailed);
     v.submitted = v.delivered = 0;
     if (!access) {
       v.skipRasl = v.primeIsCra;
@@ -445,7 +468,7 @@ int decode(Ref obj, Ref frame, Ref sample, unsigned flags, unsigned* info) {
 int finish(Ref obj) {
   Video& v = *video(obj);
   // A drain with no delayed frames must preserve the active reference chain.
-  if (v.stopped) return kFailed;
+  if (v.cancelled()) return kFailed;
   if (v.fd < 0 || v.delivered == v.submitted) return 0;
   int rc = v.put(0) ? v.receive() : kFailed;
   v.close();
@@ -483,7 +506,7 @@ static int create_decoder(unsigned type, Ref allocator, Ref* out, bool hevc) {
   auto original = reinterpret_cast<Factory>(hevc ? kHevcFactory : kFactory);
   Api api;
   if (!api.load(hevc)) return original(type, allocator, out);
-  int fd = api.connect();
+  int fd = api.connect(hevc);
   if (fd < 0) return original(type, allocator, out);
   int rc = api.CMDerivedObjectCreate(allocator, &table, api.VTVideoDecoderGetClassID(), out);
   if (rc) {
