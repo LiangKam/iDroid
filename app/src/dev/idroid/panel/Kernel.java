@@ -79,7 +79,8 @@ final class Kernel {
         BootStats boot = new BootStats(android.os.SystemClock.elapsedRealtime(), DisplayLink.frames());
         stats = boot;
         File home = home(c);
-        java.util.List<String> extra = safe ? java.util.Collections.emptyList() : lines(new File(home, "ikernel.args"));
+        File argsFile = new File(home, "ikernel.args");
+        java.util.List<String> extra = safe ? java.util.Collections.emptyList() : lines(argsFile);
         java.util.List<String> decoders = takeDecoderOptions(extra);
         HomeReady.forget(c);  // the new system says again when its Home Screen is up
         OrientationLockSync.forget(c);
@@ -177,6 +178,12 @@ final class Kernel {
         ended.delete();  // what an earlier system said as it ended
         final int thisBoot = generation;
         if (device == Device.PHONE) {
+            // 只对普通启动自动选择。保留空参数文件也能明确关闭自动硬解。
+            if (AutoVideo.enabled(safe, argsFile.exists() || !decoders.isEmpty() || !extra.isEmpty(),
+                    !program.isEmpty(), device.model, device.build)) {
+                decoders.add(AVC_DECODER);
+                decoders.add(HEVC_DECODER);
+            }
             video = VideoDecoderLink.forBoot(home, !decoders.isEmpty());
             if (video != null) cmd.addAll(beforeExtra, decoders);
         }

@@ -12,8 +12,15 @@ Build the APK from this branch. On an Android 10+ device with a compatible
 hardware decoder, use the iPhone14,7 guest (24B156). Add `--avc-decoder` for
 H.264, `--hevc-decoder` for H.265 or both flags on separate lines
 in [files/ikernel.args](../../docs/development.md#configuring-and-inspecting-the-apps-boot)
-and start a fresh boot. Remove the flags and reboot the guest to turn them off.
-Both default to off. A command-line kernel on its own has no Android listener.
+and start a fresh boot. To disable both, leave the file empty and reboot the guest.
+A command-line kernel on its own has no Android listener.
+
+On vivo PA2671 running Android 16 with the iPhone14,7 guest (24B156), a normal
+boot without an `ikernel.args` file or a custom program tries both decoders if
+the tested Qualcomm components are the first hardware matches for 720p.
+Safe boot bypasses automatic selection. Other devices still require explicit flags.
+The check is not a playback guarantee. A failure after admission cannot seamlessly
+switch the current session back to the guest decoder.
 
 Look for `registered Android AVC decoder` or `registered Android HEVC decoder`
 in the kernel log. This only proves registration. Confirm a hardware component
