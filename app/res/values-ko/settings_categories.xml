@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="category_navigation">내비게이션</string>
+    <string name="category_navigation_detail">떠 있는 버튼 및 게스트 빠른 동작</string>
+    <string name="category_apps">앱</string>
+    <string name="category_apps_detail">IPA 설치, 설치 기록 및 클립보드</string>
+    <string name="category_apps_pad">IPA 설치 및 설치 기록 확인</string>
+    <string name="category_display">디스플레이 및 그래픽</string>
+    <string name="category_display_detail">밝기, 화면 주사율 및 렌더링</string>
+    <string name="category_support">진단 및 지원</string>
+    <string name="category_support_ios">네트워크, 부팅, 로그 및 문제 신고</string>
+    <string name="category_support_detail">부팅, 로그 및 문제 신고</string>
+</resources>

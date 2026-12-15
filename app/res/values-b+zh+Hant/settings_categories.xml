@@ -1,0 +1,13 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="category_navigation">導航與手勢</string>
+    <string name="category_navigation_detail">懸浮球與客體快捷操作</string>
+    <string name="category_apps">應用程式</string>
+    <string name="category_apps_detail">安裝 IPA、安裝記錄和剪貼簿</string>
+    <string name="category_apps_pad">安裝 IPA 和查看安裝記錄</string>
+    <string name="category_display">顯示與圖形</string>
+    <string name="category_display_detail">亮度、更新率和算繪設定</string>
+    <string name="category_support">診斷與回饋</string>
+    <string name="category_support_ios">網路、啟動、記錄和問題回饋</string>
+    <string name="category_support_detail">啟動、記錄和問題回饋</string>
+</resources>

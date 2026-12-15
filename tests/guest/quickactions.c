@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Only the installer daemon can open the action reader or either host report.
+// Only the installer daemon can open quick actions, orientation lock and the two host reports.
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <unistd.h>
 
 int main(void) {
-  const char* paths[] = {"/dev/idroid-quick-actions", "/dev/idroid-location-report",
-                         "/dev/idroid-network-report"};
+  const char *paths[] = {"/dev/idroid-quick-actions", "/dev/idroid-orientation-lock",
+                         "/dev/idroid-location-report", "/dev/idroid-network-report"};
   const int modes[] = {O_RDONLY, O_WRONLY, O_RDWR};
   for (unsigned p = 0; p < sizeof paths / sizeof *paths; ++p) {
     for (unsigned i = 0; i < sizeof modes / sizeof *modes; ++i) {
