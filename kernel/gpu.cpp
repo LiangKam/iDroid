@@ -20,6 +20,7 @@
 #include <mutex>
 #include <new>
 
+#include "fileport.h"
 #include "gpu_link.h"
 #include "iosurface.h"
 #include "log.h"
@@ -194,8 +195,8 @@ bool adopt(const char* from, const std::vector<uint8_t>& bytes) {
 // The host's socket, "" for none. Set before the first fork.
 std::string g_host;
 
-// Connections of no client's, for the calls any thread makes (a surface's lock): one a call in
-// flight, kept for the next. A fork's child has none of its parent's.
+// Connections of no client's, for surface and shared event calls from any thread: one a call
+// or batch in flight, kept for the next. A fork's child has none of its parent's.
 std::mutex g_plain_lock;
 std::vector<int> g_plain;
 int g_plain_pid = 0;
@@ -299,6 +300,7 @@ bool exchange(int fd, const gpulink::Request& rq, const void* struct_in, gpulink
   reply.msg_controllen = sizeof control;
   do n = recvmsg(fd, &reply, MSG_CMSG_CLOEXEC);
   while (n < 0 && errno == EINTR);
+  if (n < 0) return false;  // No control message was received.
   int got = -1;
   for (cmsghdr* cm = CMSG_FIRSTHDR(&reply); cm; cm = CMSG_NXTHDR(&reply, cm))
     if (cm->cmsg_level == SOL_SOCKET && cm->cmsg_type == SCM_RIGHTS) memcpy(&got, CMSG_DATA(cm), sizeof got);
@@ -407,20 +409,68 @@ int32_t plain_call(int fd, gpulink::Op op, std::initializer_list<uint64_t> in, u
   return rp.result;
 }
 
+int take_plain() {
+  {
+    std::lock_guard<std::mutex> hold(g_plain_lock);
+    if (g_plain_pid != getpid()) {
+      for (int old : g_plain) ::close(old);
+      g_plain.clear();
+      g_plain_pid = getpid();
+    }
+    if (!g_plain.empty()) {
+      const int fd = g_plain.back();
+      g_plain.pop_back();
+      return fd;
+    }
+  }
+  return dial();
+}
+
+void give_plain(int fd) {
+  // Keep cached sockets out of the low fd range swept by spawn's CLOEXEC_DEFAULT.
+  if (fd < fileport::kPrivate) {
+    const int high = fcntl(fd, F_DUPFD_CLOEXEC, fileport::kPrivate);
+    ::close(fd);
+    if (high < 0) return;
+    fd = high;
+  }
+  std::lock_guard<std::mutex> hold(g_plain_lock);
+  if (g_plain_pid == getpid() && g_plain.size() < 4) g_plain.push_back(fd);
+  else ::close(fd);
+}
+
+int32_t any_call(gpulink::Op op, std::initializer_list<uint64_t> in, uint64_t* out0 = nullptr) {
+  if (g_host.empty()) return kIOReturnUnsupported;
+  const int fd = take_plain();
+  if (fd < 0) return kIOReturnNotReady;
+  const int32_t r = plain_call(fd, op, in, out0);
+  // 断链时主机可能已经分配了事件名，不可重发同一请求。
+  if (r == kIOReturnNotReady) ::close(fd);
+  else give_plain(fd);
+  return r;
+}
+
 // Tells the host of the ports that went since the last call.
 void tell_gone_ports() {
-  if (!g_gone || !g_gone->count) return;
+  if (!g_gone) return;
   std::vector<uint64_t> names;
   {
     shm::Hold hold(g_gone->lock);
+    if (!g_gone->count) return;
     names.assign(g_gone->names, g_gone->names + g_gone->count);
     g_gone->count = 0;
   }
-  if (names.empty()) return;
-  int fd = dial();
-  if (fd < 0) return;
-  for (uint64_t name : names) plain_call(fd, gpulink::kEventUnname, {name});
-  ::close(fd);
+  // Keep one connection for the batch. On a broken link, resume with the next name.
+  int fd = -1;
+  for (uint64_t name : names) {
+    if (fd < 0) fd = take_plain();
+    if (fd < 0) return;
+    if (plain_call(fd, gpulink::kEventUnname, {name}) == kIOReturnNotReady) {
+      ::close(fd);
+      fd = -1;
+    }
+  }
+  if (fd >= 0) give_plain(fd);
 }
 
 int32_t host_method(uint32_t selector, const std::vector<uint64_t>& in, const std::string& struct_in,
@@ -672,6 +722,10 @@ void reset_after_fork() {
   // nothing while the parent holds them, and its window's range is free again.
   new (&g_lock) std::mutex();
   new (&g_plain_lock) std::mutex();
+  // 必须先清理子进程继承的连接，spawn 文件操作可能马上复用这些编号。
+  for (int fd : g_plain) ::close(fd);
+  g_plain.clear();
+  g_plain_pid = getpid();
   new (&g_ram_lock) std::mutex();
   new (&g_calls_lock) std::mutex();
   g_calls = {};
@@ -802,12 +856,8 @@ int32_t method(uint32_t type, uint32_t selector, const std::vector<uint64_t>& in
 uint64_t event_port_open() {
   if (g_host.empty()) return 0;
   tell_gone_ports();
-  int fd = dial();
-  if (fd < 0) return 0;
   uint64_t name = 0;
-  if (plain_call(fd, gpulink::kEventPort, {}, &name) != 0) name = 0;
-  ::close(fd);
-  return name;
+  return any_call(gpulink::kEventPort, {}, &name) == 0 ? name : 0;
 }
 
 int32_t event_method(uint64_t name, uint32_t selector, const std::vector<uint64_t>& in,
@@ -872,37 +922,6 @@ bool present_surface(uint32_t surface, bool* copied, uint64_t since_ns, uint64_t
   if (copied) *copied = shown && out == 1;
   return shown;
 }
-
-namespace {
-int32_t any_call(gpulink::Op op, std::initializer_list<uint64_t> in) {
-  if (g_host.empty()) return kIOReturnUnsupported;
-  int fd = -1;
-  {
-    std::lock_guard<std::mutex> hold(g_plain_lock);
-    if (g_plain_pid != getpid()) {
-      for (int old : g_plain) ::close(old);
-      g_plain.clear();
-      g_plain_pid = getpid();
-    }
-    if (!g_plain.empty()) {
-      fd = g_plain.back();
-      g_plain.pop_back();
-    }
-  }
-  if (fd < 0) fd = dial();
-  if (fd < 0) return kIOReturnNotReady;
-  const int32_t r = plain_call(fd, op, in);
-  if (r == kIOReturnNotReady) {
-    ::close(fd);
-    return r;
-  }
-  std::lock_guard<std::mutex> hold(g_plain_lock);
-  if (g_plain_pid == getpid() && g_plain.size() < 4) g_plain.push_back(fd);
-  else ::close(fd);
-  return r;
-}
-
-}  // namespace
 
 bool surface_ram(int* fd, uint64_t* size) {
   if (g_host.empty()) return false;
