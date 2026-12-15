@@ -233,9 +233,10 @@ Sys open_haptic(int flags) {
   return host(fd);
 }
 
-// 客体进程共享宿主 UID。两条管道放在客体根目录外，只让 iPhone 音频服务打开。
+// Guest processes share the host UID. Keep both FIFOs outside the guest root and
+// restrict the device nodes to the iPhone audio service.
 Sys open_microphone(int dflags, bool demand) {
-  // 需求端保留读端，即使面板暂时失焦也能打开。录音数据始终只读。
+  // Keep a reader on the demand pipe even when the panel loses focus. PCM is read-only.
   const int mode = demand ? d::O_RDWR_ : d::O_RDONLY_;
   if (!identity::phone() || strcmp(g_exe_path, "/usr/libexec/audiomxd") ||
       dflags != (mode | d::O_NONBLOCK_ | d::O_CLOEXEC_))
