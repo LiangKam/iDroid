@@ -15,6 +15,7 @@ public class BootStatsTest {
                 {"ikernel", "--root", "dir", "/bin/example", "--gpu", "socket"},
                 {"ikernel", "--only", "--gpu", "--refresh", "60"},
                 {"ikernel", "--gpu-not", "camera", "--gpu-record", "file"},
+                {"ikernel", "--gpu", "@host", "--no-qos-nice", "--gpu", ""},
                 {"ikernel", "--gpu"},
                 {"ikernel", "--gpu", ""}
         }) {
