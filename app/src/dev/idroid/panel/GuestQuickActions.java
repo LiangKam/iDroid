@@ -143,6 +143,16 @@ final class GuestQuickActions {
         if (!action.command.run(activity, panel)) unavailable();
     }
 
+    private void mediaOutput() {
+        close();
+        try {
+            if (android.media.MediaRouter2.getInstance(activity).showSystemOutputSwitcher()) return;
+        } catch (SecurityException denied) {
+            // The system may restrict the picker.
+        }
+        unavailable();
+    }
+
     private String network() {
         ConnectivityManager cm = activity.getSystemService(ConnectivityManager.class);
         NetworkCapabilities n = cm.getNetworkCapabilities(cm.getActiveNetwork());
@@ -267,6 +277,10 @@ final class GuestQuickActions {
                 if (!activity.enterSmallWindow()) unavailable();
             }, false);
         }
+        // 系统媒体输出与画中画一样按设备能力显示，不占用已保存的快捷操作位置。
+        if (Build.VERSION.SDK_INT >= 34)
+            button(row(box), R.drawable.nav_output, R.string.nav_output, this::mediaOutput, true)
+                    .getLayoutParams().width = dp(160);
     }
 
     private void restart() {

@@ -26,4 +26,5 @@
     <string name="nav_notifications">Notification Center</string>
     <string name="nav_location_on">iOS Location Services on. Open settings</string>
     <string name="nav_location_off">iOS Location Services off. Open settings</string>
+    <string name="nav_output">Android media output</string>
 </resources>
