@@ -15,14 +15,18 @@ final class BootStats {
         return "--no-qos-nice".equals(arg) ? 1 : 2;
     }
 
+    // ikernel takes option/value pairs up to the guest executable (kernel/main.cpp).
+    // The only exception is --no-qos-nice, which takes no value.
     static boolean requestsGpu(java.util.List<String> command) {
+        boolean gpu = false;
         for (int i = 1; i + 1 < command.size(); ) {
-            String arg = command.get(i);
-            if (!arg.startsWith("-")) break;
-            if ("--gpu".equals(arg) && !command.get(i + 1).isEmpty()) return true;
-            i += optionWidth(arg);
+            String option = command.get(i++);
+            if (!option.startsWith("-")) break;
+            if (optionWidth(option) == 1) continue;
+            String value = command.get(i++);
+            if ("--gpu".equals(option)) gpu = !value.isEmpty();
         }
-        return false;
+        return gpu;
     }
 
     synchronized boolean ended() {
