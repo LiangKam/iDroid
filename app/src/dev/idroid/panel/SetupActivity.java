@@ -22,6 +22,7 @@ import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -80,6 +81,15 @@ public final class SetupActivity extends Activity {
         root.setBackgroundColor(ui.bg);
         int pad = dp(24);
         root.setPadding(pad, dp(32), pad, dp(16));
+        // On Android 15+ the guide extends under the status bar and display cutout.
+        if (Build.VERSION.SDK_INT >= 35) {
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets safe = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                v.setPadding(pad + safe.left, dp(32) + safe.top, pad + safe.right, dp(16) + safe.bottom);
+                return insets;
+            });
+        }
 
         stepLabel = text(root, "", 13, GREY);
         title = text(root, "", 28, WHITE);
@@ -472,6 +482,9 @@ public final class SetupActivity extends Activity {
             case ON: item(R.string.phantom_item, getString(R.string.phantom_on), RED); break;
         }
         if (p == Setup.Phantom.ON) {
+            // The monitor flag cannot distinguish a stock cap from one raised via device_config.
+            text(body, getString(R.string.phantom_adb_verify, getString(R.string.phantom_did_adb)), 15, WHITE);
+            code("adb shell \"dumpsys activity settings | grep max_phantom_processes\"");
             // Android 14 has a switch for it in Developer options (some 13s too); 12 only ADB.
             if (Build.VERSION.SDK_INT >= 33) {
                 if (!Setup.developerOptions(this)) {
