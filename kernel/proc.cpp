@@ -370,6 +370,7 @@ void exec_image(const char* path_in, const char* const* argv_in, const char* con
   for (int i = 0; i < nenv; ++i) envp[i] = strdup(envp_in[i]);
 
   snprintf(g_exe_path, 1024, "%s", path_buf);
+  ipc::set_reclaim_buffer(0, 0);
   snprintf(self().path, sizeof self().path, "%s", path_buf);
   set_comm(self(), path_buf);
   hold_image(path_buf);
@@ -441,7 +442,22 @@ void exec_image(const char* path_in, const char* const* argv_in, const char* con
   idroid_enter_guest_regs(&r.x[0]);
 }
 
+// The host thread that ends this process, 0 while it lives. What on_exit() takes apart, the other
+// threads still use until the host has ended them: a wait of theirs would return that its semaphore
+// is gone, and libdispatch ends on a breakpoint of its own then, so that the log showed that crash
+// in place of the process's own end, or the parent was told of a signal for an exit. On XNU none
+// of them gets back to its program once exit() has begun.
+static std::atomic<int> g_ending{0};
+
+void stay_if_ending() {
+  const int by = g_ending.load(std::memory_order_acquire);
+  if (by == 0 || by == gettid()) return;
+  while (true) pause();  // (until the host ends the process)
+}
+
 void on_exit(int status) {
+  int none = 0;
+  if (!g_ending.compare_exchange_strong(none, gettid(), std::memory_order_acq_rel)) stay_if_ending();
   if (!g) return;
   if (self().pid == 1 || log_on(Log::kLoad))
     logf("ikernel: pid %d (%s) exits, status %#x", self().pid, self().path, status);
@@ -542,6 +558,12 @@ bool is_protected_daemon(const char* path) {
 
 namespace {
 
+bool is_webkit_helper(std::string_view gp) {
+  return gp.find("com.apple.WebKit.WebContent") != std::string_view::npos ||
+         gp.find("com.apple.WebKit.Networking") != std::string_view::npos ||
+         gp.find("com.apple.WebKit.GPU") != std::string_view::npos;
+}
+
 void shed_under_pressure() {
   static std::atomic<int64_t> last_ns{0};
   const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -585,9 +607,14 @@ void shed_under_pressure() {
       if (!p.used || p.exited || p.host_pid <= 0 || p.pid == 1) continue;
       const std::string_view gp(p.path);
       int tier;
-      if (gp.find(".appex/") != std::string_view::npos)
-        tier = 0;  // on-demand extension: shed first, restarted when asked again
-      else if (severe && !is_protected_daemon(p.path) &&
+      if (gp.find(".appex/") != std::string_view::npos) {
+        if (is_webkit_helper(gp)) {
+          if (!severe) continue;
+          tier = 1;  // active WebKit helper: only shed under severe memory pressure
+        } else {
+          tier = 0;  // on-demand extension: shed first, restarted when asked again
+        }
+      } else if (severe && !is_protected_daemon(p.path) &&
                gp.find(".app/") == std::string_view::npos &&
                (gp.starts_with("/usr/libexec/") || gp.starts_with("/System/Library/")))
         tier = 1;  // a non-core system daemon binary, never an app or protected daemon
@@ -947,6 +974,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
     }
     ipc::become_task(slot);
     threads::reset_after_fork();
+    g_ending.store(0, std::memory_order_relaxed);  // (another thread of the parent's may have begun to end it)
     kevent::reset_after_fork();
     gpu::reset_after_fork();
     iosurface::reset_after_fork();
@@ -972,10 +1000,10 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
         if (fileport::is_endpoint(nfd) || is_image_fd(nfd)) continue;
         if (nfd >= 0 && nfd < 1024) keep[nfd] = true;
       } else if (fd >= 0 && fd < 1024 && type != 1) keep[fd] = true;
-      // POSIX_SPAWN_SETEXEC keeps this process's kevent state (no reset_after_fork): the
-      // descriptor an action closes or replaces is no longer the socket it held back.
+      // POSIX_SPAWN_SETEXEC keeps this process's kevent state (no reset_after_fork): drop
+      // the old socket or kqueue association on close or replacement.
       if (type == 1) {
-        if (setexec) kevent::socket_gone(fd);
+        if (setexec) kevent::fd_gone(fd);
         trap::net_fd_closed(fd);
       }
       switch (type) {
@@ -992,7 +1020,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
             int nfd = open(hp, lflags, mode);
             if (nfd >= 0 && nfd != fd) {
               if (dup2(nfd, fd) >= 0) {
-                if (setexec) kevent::socket_gone(fd);
+                if (setexec) kevent::fd_gone(fd);
                 trap::net_fd_closed(fd);
               }
               close(nfd);
@@ -1005,7 +1033,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
           int nfd;
           memcpy(&nfd, act + 8, 4);
           if (dup2(fd, nfd) >= 0 && fd != nfd) {
-            if (setexec) kevent::socket_duplicated(fd, nfd);
+            if (setexec) kevent::fd_duplicated(fd, nfd);
             trap::net_fd_closed(nfd);
             trap::necp_duplicated(fd, nfd);
           }
@@ -1020,7 +1048,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
   if (flags & 0x4000) {  // CLOEXEC_DEFAULT: descriptors no action named are closed
     for (int fd = 0; fd < 1024; ++fd)
       if (!keep[fd] && fd != kLogFd) {
-        if (setexec) kevent::socket_gone(fd);
+        if (setexec) kevent::fd_gone(fd);
         trap::net_fd_closed(fd);
         close(fd);
       }
@@ -1052,7 +1080,7 @@ trap::Sys fork() {
       if (!g->procs[k].used) { pslot = k; break; }
     if (pslot < 0) return trap::Sys::fail(d::EAGAIN_);
     pid = g->next_pid++;
-    slot = ipc::task_create_for_spawn(pid, self().task);
+    slot = ipc::task_create_for_spawn(pid, self().task, /*inherit_vm=*/true);
     if (slot < 0) return trap::Sys::fail(d::EAGAIN_);
     Proc& p = g->procs[pslot];
     memset(static_cast<void*>(&p), 0, sizeof p);
@@ -1095,6 +1123,7 @@ trap::Sys fork() {
   }
   ipc::become_task(slot);
   threads::reset_after_fork();
+  g_ending.store(0, std::memory_order_relaxed);  // (another thread of the parent's may have begun to end it)
   kevent::reset_after_fork();
   gpu::reset_after_fork();
   iosurface::reset_after_fork();
@@ -1123,6 +1152,7 @@ trap::Sys execve(trap::Ctx& c, const uint64_t* a) {
   const int nadded = guest_env(gpath, added);
   char** envp = copy_strings(a[2], added, nadded);
   // Other threads of the old image end with it (exec keeps only the calling thread).
+  stay_if_ending();
   threads::kill_others();
   threads::reset_after_fork();
   kevent::reset_after_fork();

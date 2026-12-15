@@ -10,10 +10,17 @@ final class BootStats {
     boolean failed, gpu, serviceGpu;
     Process child;
 
-    // ikernel takes option/value pairs up to the guest executable (kernel/main.cpp).
+    // 解码开关由 Kernel 单独提取。其余选项中 --no-qos-nice 不带值，不能跳过下一项。
+    static int optionWidth(String arg) {
+        return "--no-qos-nice".equals(arg) ? 1 : 2;
+    }
+
     static boolean requestsGpu(java.util.List<String> command) {
-        for (int i = 1; i + 1 < command.size() && command.get(i).startsWith("-"); i += 2) {
-            if ("--gpu".equals(command.get(i)) && !command.get(i + 1).isEmpty()) return true;
+        for (int i = 1; i + 1 < command.size(); ) {
+            String arg = command.get(i);
+            if (!arg.startsWith("-")) break;
+            if ("--gpu".equals(arg) && !command.get(i + 1).isEmpty()) return true;
+            i += optionWidth(arg);
         }
         return false;
     }

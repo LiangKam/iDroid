@@ -174,11 +174,18 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
 `app/` (package `dev.idroid.panel`, plain Java + JNI, built without Gradle via
 `scripts/build-apk.sh`):
 
-- **Display & input (`PanelView.java`, `DisplayLink.java`, `PanelLink.java`).** Shows the
+- **Display & input (`PanelView.java`, `DisplayLink.java`, `PanelLink.java`, `OrientationLockSync.java`).** Shows the
   panel full-screen under Android's hidden system bars and around camera cutouts (sized as
   large as fits when aspect ratios differ). There are no on-screen hardware buttons:
   Android's volume keys map to iOS's volume keys, Android's ringer mode is the position of
-  iOS's ring/silent switch (silent or vibrate is silent), and with no lock screen the side
+  iOS's ring/silent switch (silent or vibrate is silent), Android's auto-rotate lock and
+  iOS's Control Center orientation lock stay synchronized through `idroid-installd`
+  (`/dev/idroid-orientation-lock` and `AXSpringBoardServer`, updating only the app window's
+  orientation without `WRITE_SETTINGS`; iPadOS locks the way SpringBoard faces, so a
+  tablet's lock is lifted first and set once SpringBoard faces the panel's way, after iOS
+  confirmed the lift and, when it is not upright, the panel has re-sent its orientation (again
+  if it went while the lock held), and iPadOS's own lock is put back
+  so after a respring and for an app process that finds iOS running), and with no lock screen the side
   button does not lock (tapping wakes the panel if iOS turns it off). Edge swipes forward
   directly to iOS (Home, Control Center); Android briefly overlays system bars when a swipe
   starts at an edge.
@@ -204,6 +211,13 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   held (from gravity, sent when it changes), from which `locationd` tells `backboardd` how
   to turn the screen. `locationd` is enabled again for this (on a phone only: a watch's
   registry has no motion services).
+- **Location (`LocationLink.java`).** While iDroid is in front on an iPhone or iPad, Android's
+  fused (or GPS and network) provider's fixes go over the battery link, each with the time
+  Android made it. `ikernel` keeps the latest in the shared arena and serves it as
+  `net.idroid.location` only to a program signed with `dev.idroid.location.read`:
+  `idroid-location` (`guest/location`), which hands it to `locationd` as its simulated
+  location (CoreLocation's `CLSimulationManager`) and switches Location Services on once per
+  root. Apps then ask `locationd`, which answers as the user allowed each of them.
 - **Audio (`AudioLink.java`).** Plays speaker audio from the audio link through an Android
   `AudioTrack` while the app is on screen. iOS controls its own volume with the volume keys,
   and Android's media volume scales on top.
@@ -337,6 +351,7 @@ and malformed names. A standalone guest does not run the system daemons.
 | `guest/installer/` | IPA installer daemon inside iOS (`scripts/build-installer.sh`) |
 | `guest/camera/` | Camera2 capture provider for the D27 guest (`scripts/build-camera.sh`) |
 | `guest/clipboard/` | on-demand plain-text clipboard helper between Android and iOS |
+| `guest/location/` | location daemon: the host's fixes to `locationd` as a simulated location (`scripts/build-location.sh`) |
 | `gpu/` | hardware rendering: `gpu-host`, patches to `reims-vgpu` and `metal2vulkan`, Metal bundle compat stubs, device records, tests & perf scripts ([gpu/README.md](../gpu/README.md)) |
 | `app/` | the Android app (`dev.idroid.panel`, plain Java + JNI) |
 | `scripts/` | build, run, boot, demo, test, and symbolication scripts; `device.sh` defines `IDROID_TARGET` (`shell`, `app` or `local`) |
