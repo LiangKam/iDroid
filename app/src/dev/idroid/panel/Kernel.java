@@ -202,7 +202,7 @@ final class Kernel {
             if (AVC_DECODER.equals(args.get(i))) {
                 args.remove(i);
                 requested = true;
-            } else i += 2;
+            } else i += BootStats.optionWidth(args.get(i));
         }
         return requested;
     }
@@ -545,19 +545,18 @@ final class Kernel {
      */
     private static Integer overridePort(java.util.List<String> args) {
         Integer port = null;
-        for (int i = 0; i < args.size(); i++) {
+        for (int i = 0; i < args.size(); ) {
             String arg = args.get(i);
             if (!arg.startsWith("-")) break;
             if ("--panel-port".equals(arg) && i + 1 < args.size()) {
                 try {
-                    int p = Integer.parseInt(args.get(++i));
+                    int p = Integer.parseInt(args.get(i + 1));
                     port = p > 0 && p < 65535 ? p : 0;
                 } catch (NumberFormatException e) {
                     port = 0;
                 }
-            } else if (i + 1 < args.size()) {
-                i++;  // every ikernel option takes one value
             }
+            i += BootStats.optionWidth(arg);
         }
         return port;
     }
