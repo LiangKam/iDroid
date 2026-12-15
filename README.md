@@ -57,9 +57,16 @@ emulation and no hypervisor: a small program, `ikernel`, stands in for Apple's X
 - **Install `.ipa` apps.** Share an `.ipa` file to iDroid or open it with *"Install in
   iOS"* to install unencrypted builds onto the Home Screen. (App Store downloads are
   encrypted and will not run.) The same installer accepts IPA-format `.tipa` files.
-  For downloads inside iOS, install **iDroid Assistant** in Android settings
-  within iDroid, then share a file from Files to iDroid and confirm in iOS.
+  For downloads inside iOS, install **iDroid Assistant** under **Settings → Apps**
+  in iDroid, then share a file from Files to iDroid and confirm in iOS.
   This does not provide TrollStore privileges.
+- **Browse an Android folder in Files (experimental).** In iDroid, choose
+  **Settings → Apps → Shared Android folder** and grant read access to one folder.
+  In the iOS assistant, tap
+  *Connect or refresh Android folder*, then enable *iDroid* in *Files → Browse → … → Edit*.
+  Update the assistant under **Settings → Apps** after upgrading the bundled provider.
+  Refresh from the assistant after changes. Stopping sharing blocks new reads but
+  does not erase copies already downloaded to iOS.
 
 ## How it works
 

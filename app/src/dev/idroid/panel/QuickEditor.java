@@ -2,7 +2,6 @@
 package dev.idroid.panel;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.RippleDrawable;
 import android.view.Gravity;
@@ -25,7 +24,7 @@ final class QuickEditor {
 
     static void show(Activity activity) {
         QuickEditor editor = new QuickEditor(activity);
-        new AlertDialog.Builder(activity, R.style.Idroid_Dialog)
+        Dialogs.builder(activity)
                 .setTitle(R.string.nav_customize)
                 .setView(editor.scroll)
                 .setNegativeButton(android.R.string.cancel, null)

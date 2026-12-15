@@ -186,9 +186,10 @@ final class GuestQuickActions {
             lp.y = xy[1];
             w.setAttributes(lp);
         }
+        w.setBackgroundDrawable(ui.sheet(dp(28)));
         page(false);
         // 先 setContentView 创建 DecorView，再让系统设置窗口模糊。
-        if (Build.VERSION.SDK_INT >= 31) w.setBackgroundBlurRadius(dp(22));
+        if (Build.VERSION.SDK_INT >= 31) w.setBackgroundBlurRadius(dp(20));
         dialog.show();
         updateButton();
     }
@@ -233,7 +234,6 @@ final class GuestQuickActions {
         scroll.addView(horizontal);
         dialog.setContentView(scroll);
         Window w = dialog.getWindow();
-        w.setBackgroundDrawable(background(more ? 25 : 30, 0xcf525967, 0xdd20232b));
         w.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
         // 同一页的多个定位按钮共用一次查询。未知时保持中性，不用安卓状态推断客体开关。
         if (!locations.isEmpty()) GuestLocation.query(activity, enabled -> {
@@ -257,8 +257,9 @@ final class GuestQuickActions {
         button(top, R.drawable.nav_back, R.string.back, () -> page(false), false);
         TextView net = new TextView(activity);
         net.setGravity(Gravity.CENTER);
-        net.setTextColor(0xffffffff);
-        net.setTextSize(12);
+        net.setTextSize(13);
+        net.setTextColor(ui.textPrimary);
+        net.setPadding(0, dp(2), 0, dp(8));
         net.setIncludeFontPadding(false);
         top.addView(net, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         net.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
@@ -317,10 +318,10 @@ final class GuestQuickActions {
             setImageResource(R.drawable.nav_restart);
             setColorFilter(0xffff827c);
             // Keyboard and accessibility users confirm in a dialog instead of holding the screen.
-            setOnClickListener(v -> new android.app.AlertDialog.Builder(activity)
+            setOnClickListener(v -> Dialogs.danger(Dialogs.builder(activity)
                     .setMessage(R.string.nav_confirm_restart)
                     .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(android.R.string.ok, (d, which) -> restart()).show());
+                    .setPositiveButton(android.R.string.ok, (d, which) -> restart()).show()));
         }
 
         private void cancel() {
