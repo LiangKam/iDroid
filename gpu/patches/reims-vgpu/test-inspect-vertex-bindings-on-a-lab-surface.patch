@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LiangKam <lweijin87@gmail.com>
+Date: Thu, 17 Dec 2026 13:16:20 +0800
+Subject: [PATCH] test: inspect vertex bindings on a lab surface
+
+Signed-off-by: LiangKam <lweijin87@gmail.com>
+---
+ guest/bundle/src/RgfxCommandObjects.mm | 42 +++++++++++++++++++++++---
+ 1 file changed, 38 insertions(+), 4 deletions(-)
+
+diff --git a/guest/bundle/src/RgfxCommandObjects.mm b/guest/bundle/src/RgfxCommandObjects.mm
+index 9e8f3ea6468f39c5974fe82421b8a3ae9851e276..e1b9d0feb9e2febbdb7cf3881f2c3a85eda4c640 100644
+--- a/guest/bundle/src/RgfxCommandObjects.mm
++++ b/guest/bundle/src/RgfxCommandObjects.mm
+@@ -4343,6 +4343,10 @@ static bool rgfxHostRanSignals(const RgfxCbComplete *msg)
+ @implementation RgfxRenderCommandEncoder {
+ 	int _samples2139;
+ 	bool _video2139;
++	MTLViewport _view2139;
++	NSUInteger _cull2139;
++	id<MTLBuffer> _inputs2139[31];
++	NSUInteger _offsets2139[31];
+ 
+ 	RgfxEncoder *_enc; // borrowed: the command buffer's encoder, or the segment below
+ 	// A parallel pass's sub-encoder's own stream, which the pass joins into its command buffer's
+@@ -4549,6 +4553,7 @@ RGFX_LOG_UNRECOGNIZED
+ }
+ - (void)setViewport:(MTLViewport)viewport
+ {
++	_view2139=viewport;
+ 	_enc->renderSetViewport(viewport.originX, viewport.originY, viewport.width, viewport.height,
+ 	                        viewport.znear, viewport.zfar);
+ }
+@@ -4583,6 +4588,7 @@ RGFX_LOG_UNRECOGNIZED
+ }
+ - (void)setCullMode:(MTLCullMode)cullMode
+ {
++	_cull2139=cullMode;
+ 	_enc->renderSetCullMode(static_cast<uint64_t>(cullMode));
+ }
+ - (void)setFrontFacingWinding:(MTLWinding)frontFacingWinding
+@@ -4674,10 +4680,15 @@ RGFX_LOG_UNRECOGNIZED
+ 
+ // --- vertex bindings ---------------------------------------------------------
+ 
+-- (void)setVertexBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index
++- (void)probeVertex:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index
+ {
++	if (index<31) { _inputs2139[index]=buffer;_offsets2139[index]=offset; }
+ 	_enc->renderSetVertexBuffer(rgfxBinds(_enc, buffer), offset, index);
+ }
++- (void)setVertexBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index
++{
++	[self probeVertex:buffer offset:offset atIndex:index];
++}
+ - (void)setVertexBufferOffset:(NSUInteger)offset atIndex:(NSUInteger)index
+ {
+ 	_enc->renderSetVertexBufferOffset(offset, index);
+@@ -4690,6 +4701,7 @@ RGFX_LOG_UNRECOGNIZED
+ 	for (NSUInteger i = 0; i < range.length; i++) {
+ 		b[i].buffer_obj_id = rgfxBinds(_enc, buffers[i]);
+ 		b[i].offset = offsets[i];
++		if (range.location+i<31) { _inputs2139[range.location+i]=buffers[i]; _offsets2139[range.location+i]=offsets[i]; }
+ 	}
+ 	_enc->renderSetVertexBuffers(range.location, b.empty() ? nullptr : b.data(),
+ 	                             static_cast<uint32_t>(range.length));
+@@ -5011,8 +5023,30 @@ RGFX_LOG_UNRECOGNIZED
+ 	if (start > INT32_MAX || count > UINT32_MAX - start ||
+ 	    count - 2 > device.maxBufferLength / (3 * sizeof(uint32_t)))
+ 		return;
+-	if (_video2139)
+-		_enc->renderSetScissorRect(0, 0, 580, 600);
++	if (_video2139) {
++		static std::atomic<int> calls{0};
++		const char *dir=getenv("TMPDIR");
++		if (dir && calls++<30) {
++			FILE *f=fopen((std::string(dir)+"/vertex2139.txt").c_str(),"a");
++			if (f) {
++				fprintf(f,"view %.1f %.1f %.1f %.1f %.3f %.3f cull %lu n%lu i%lu\n",_view2139.originX,_view2139.originY,_view2139.width,_view2139.height,_view2139.znear,_view2139.zfar,(unsigned long)_cull2139,(unsigned long)count,(unsigned long)instances);
++				for(int i=0;i<31;i++){
++					id<MTLBuffer> b=_inputs2139[i];
++					if (!b || b.storageMode!=MTLStorageModeShared)continue;
++					NSUInteger off=_offsets2139[i];
++					fprintf(f,"v%d off%lu len%lu",i,(unsigned long)off,(unsigned long)b.length);
++					for(int k=0;k<16 && off<=b.length && b.length-off>=4 && b.contents;k++,off+=4) {
++						float x;memcpy(&x,(char*)b.contents+off,4);
++						fprintf(f," %.3g",(double)x);
++					}
++					fputs("\n",f);
++				}
++				fclose(f);
++			}
++		}
++		_enc->renderSetCullMode(0);
++		_enc->renderSetViewport(0,0,1170,658,0,1);
++	}
+ 	NSUInteger n = (count - 2) * 3;
+ 	id<MTLBuffer> indices = [device newBufferWithLength:n * sizeof(uint32_t)
+ 	                                           options:MTLResourceStorageModeShared];
+@@ -5333,7 +5367,7 @@ RGFX_LOG_UNRECOGNIZED
+ 	__unsafe_unretained id<MTLBuffer> buffer = nil;
+ 	uint64_t offset = 0;
+ 	if (rgfxPutBytes(_uploads.get(), _uploadCursor, bytes, length, &buffer, &offset))
+-		_enc->renderSetVertexBuffer(rgfxBinds(_enc, buffer), offset, index);
++		[self probeVertex:buffer offset:offset atIndex:index];
+ }
+ - (void)setVertexBytes:(const void *)bytes
+                 length:(NSUInteger)length
