@@ -6,6 +6,26 @@ guest still opens the file, parses the container, runs the playback clock and
 presents the pictures. Only compressed access units and decoded pixels cross
 the link. No new Android permissions or network listeners are needed.
 
+## Automatic AVC selection
+
+The app tries Android AVC on a normal iPhone14,7 (24B156) boot on vivo
+PA2671 with Android 16 or OnePlus PGP110 with Android 15. The existing
+hardware selector must pick `c2.qti.avc.decoder` for 1280x720 AVC with
+readable YUV output. If the probe or listener fails, the app leaves AVC
+to the guest. This probe cannot guarantee every stream will decode.
+There is no mid-stream switch back to software.
+
+Safe boot, a custom program or an existing `files/ikernel.args` file
+suppresses automatic selection. Leave this file empty to opt out, or
+specify just the decoder flags you want. Reboot the guest after changing
+the file. Remove the file to restore automatic selection. HEVC remains
+opt-in, including on these two devices.
+
+Run [AutoVideoTest.java](AutoVideoTest.java) with the app classes via
+`run-as` and `app_process` in a debuggable app directory with a writable
+`files` subdirectory. Pass `on` for these devices to check selection, limits,
+shutdown and reattachment, or `off` to check selection elsewhere.
+
 ## Enable for one test boot
 
 Build the APK from this branch. Use the iPhone14,7 guest (24B156) and
@@ -13,8 +33,8 @@ compatible hardware (Android 10+ for AVC, Android 13+ with P010 for HEVC).
 Add `--avc-decoder` for
 H.264, `--hevc-decoder` for H.265 or both flags on separate lines
 in [files/ikernel.args](../../docs/development.md#configuring-and-inspecting-the-apps-boot)
-and start a fresh boot. Remove the flags and reboot the guest to turn them off.
-Both default to off. A command-line kernel on its own has no Android listener.
+and start a fresh boot. Leave the file empty and reboot to turn both off.
+A command-line kernel on its own has no Android listener.
 
 Look for `registered Android AVC decoder` or `registered Android HEVC decoder`
 in the kernel log. This only proves registration. Confirm a hardware component
@@ -180,7 +200,14 @@ survive losing its Android codec.
   Missing symbols, an absent listener or a busy slot at creation leave the
   original factory in charge. A configuration or decoding failure after that
   point is returned to VideoToolbox. There is no seamless mid-stream fallback.
-* Both codecs share one same-UID client slot. The listener sends one byte,
+* Both codecs share a single same-UID client slot. An automatic AVC
+  boot allows up to 200 ms for a previous session to release the slot
+  before declining a connection. Manual boots decline immediately.
+  The empty marker denotes a manual boot. Automatic boots write one
+  byte so the policy survives reattachment.
+  For 160x90 previews rejected at their visible size, automatic AVC can
+  configure six 16-line macroblock rows. Output must still crop to the
+  requested visible dimensions. The listener sends one byte,
   `0x80` plus bit 0 for hardware AVC and bit 1 for hardware HEVC. The kernel
   checks the requested codec before returning a descriptor. The legacy reply
   of `1`, an unknown version or a missing bit leaves the guest decoder in charge.

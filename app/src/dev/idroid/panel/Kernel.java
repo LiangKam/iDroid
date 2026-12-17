@@ -119,7 +119,8 @@ final class Kernel {
         stats = boot;
         File home = home(c);
         Device device = Device.current(c);
-        java.util.List<String> extra = safe ? java.util.Collections.emptyList() : lines(new File(home, "ikernel.args"));
+        File argsFile = new File(home, "ikernel.args");
+        java.util.List<String> extra = safe ? java.util.Collections.emptyList() : lines(argsFile);
         if (device != Device.PHONE) extra = BootStats.withoutPhonePackageFlags(extra);
         java.util.List<String> decoders = takeDecoderOptions(extra);
         String customSerial = serial(c);
@@ -244,9 +245,13 @@ final class Kernel {
         File ended = new File(home, "ikernel.reboot");
         ended.delete();  // what an earlier system said as it ended
         final int thisBoot = generation;
+        // An empty args file deliberately opts out. Never override explicit decoder flags.
+        boolean autoAvc = device == Device.PHONE && decoders.isEmpty() && extra.isEmpty()
+                && AutoVideo.enabled(safe, argsFile.exists(), !program.isEmpty(), device.model, device.build);
+        if (autoAvc) decoders.add(AVC_DECODER);
         if (device == Device.MAC) decoders.remove("--hevc-decoder");
         if (device == Device.PHONE || device == Device.MAC) {
-            video = VideoDecoderLink.forBoot(home, !decoders.isEmpty());
+            video = VideoDecoderLink.forBoot(home, !decoders.isEmpty(), autoAvc);
             if (video != null) cmd.addAll(beforeExtra, decoders);
         }
         try {

@@ -38,24 +38,38 @@ final class VideoDecoderLink implements Closeable {
     private static final int PAUSE_MS = 5 * 60 * 1000;
     private final File path;
     private LocalSocket bound, current; // guarded by this
+    private final boolean autoAvc;
     private volatile boolean closed;
 
-    VideoDecoderLink(File path) { this.path = path; }
+    VideoDecoderLink(File path) { this(path, false); }
+
+    VideoDecoderLink(File path, boolean autoAvc) {
+        this.path = path;
+        this.autoAvc = autoAvc;
+    }
 
     // The boot may outlive Android's app process. Remember what the running
     // kernel was given, independently of edits to ikernel.args for the next boot.
     // Keep the AVC marker and socket names when reattaching to an existing boot.
     private static final String ENABLED = "avc.enabled";
 
-    static VideoDecoderLink forBoot(File home, boolean requested) {
+    static VideoDecoderLink forBoot(File home, boolean requested, boolean autoAvc) {
         File marker = new File(home, ENABLED);
         marker.delete();
         if (!requested) return null;
-        VideoDecoderLink link = listen(home);
+        VideoDecoderLink link = listen(home, autoAvc);
         if (link != null) {
             try {
                 if (!marker.createNewFile()) throw new IOException("Stale video decoder marker");
+                // Existing manual boots have an empty marker. Record automatic boots
+                // so reattaching keeps the same policy across changes to the args file.
+                if (autoAvc) {
+                    try (java.io.FileOutputStream out = new java.io.FileOutputStream(marker)) {
+                        out.write(1);
+                    }
+                }
             } catch (IOException e) {
+                marker.delete();
                 link.close();
                 Log.w(TAG, "Cannot record video decoder boot, keeping the guest decoder");
                 return null;
@@ -65,12 +79,13 @@ final class VideoDecoderLink implements Closeable {
     }
 
     static VideoDecoderLink reattach(File home) {
-        return new File(home, ENABLED).isFile() ? listen(home) : null;
+        File marker = new File(home, ENABLED);
+        return marker.isFile() ? listen(home, marker.length() == 1) : null;
     }
 
-    private static VideoDecoderLink listen(File home) {
+    private static VideoDecoderLink listen(File home, boolean autoAvc) {
         try {
-            VideoDecoderLink link = new VideoDecoderLink(new File(home, "avc.sock"));
+            VideoDecoderLink link = new VideoDecoderLink(new File(home, "avc.sock"), autoAvc);
             link.start();
             return link;
         } catch (IOException | RuntimeException e) {
@@ -114,6 +129,7 @@ final class VideoDecoderLink implements Closeable {
     @Override public synchronized void close() {
         if (closed) return;
         closed = true;
+        notifyAll();
         if (current != null) shutdown(current);
         if (bound != null) {
             shutdown(bound); // wake accept(); the listener thread owns the descriptors
@@ -121,12 +137,30 @@ final class VideoDecoderLink implements Closeable {
         }
     }
 
+    // A player can request the next decoder while the previous codec is
+    // releasing. Bound that race without holding a paused session open forever.
+    private boolean admit() { // called under this lock by the single accept thread
+        if (!autoAvc || current == null) return !closed && current == null;
+        long deadline = SystemClock.elapsedRealtime() + 200;
+        while (!closed && current != null) {
+            long remaining = deadline - SystemClock.elapsedRealtime();
+            if (remaining <= 0) return false;
+            try {
+                wait(remaining);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return !closed;
+    }
+
     private void serve(LocalServerSocket listener) {
         try {
             while (!closed) {
                 LocalSocket peer = listener.accept();
                 synchronized (this) {
-                    if (closed || current != null) { // reject a second session without queuing behind a paused one
+                    if (!admit()) {
                         peer.close();
                         continue;
                     }
@@ -144,7 +178,10 @@ final class VideoDecoderLink implements Closeable {
     }
 
     private synchronized void finished(LocalSocket peer) {
-        if (current == peer) current = null;
+        if (current == peer) {
+            current = null;
+            notifyAll();
+        }
     }
 
     private void servePeer(LocalSocket socket) {
@@ -189,6 +226,17 @@ final class VideoDecoderLink implements Closeable {
                     MediaCodecInfo.CodecProfileLevel.HEVCProfileMain);
     }
 
+    static boolean hasTestedAvcDecoder() {
+        try {
+            String mime = MediaFormat.MIMETYPE_VIDEO_AVC;
+            MediaFormat format = MediaFormat.createVideoFormat(mime, 1280, 720);
+            outputFormat(format, mime, false);
+            return "c2.qti.avc.decoder".equals(select(format, mime, false));
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
     private static boolean supports(String mime, boolean tenBit) {
         try {
             MediaFormat format = new MediaFormat();
@@ -231,7 +279,22 @@ final class VideoDecoderLink implements Closeable {
     }
 
     static MediaCodec decoder(MediaFormat format, String mime, boolean tenBit) throws IOException {
+        return decoder(format, mime, tenBit, false);
+    }
+
+    private static MediaCodec decoder(MediaFormat format, String mime, boolean tenBit, boolean autoAvc)
+            throws IOException {
         String name = select(format, mime, tenBit);
+        // 160x90 previews have six coded AVC macroblock rows. The tested decoders
+        // require at least 96 lines. Keep the visible size for crop checks and IPC.
+        if (name == null && autoAvc && MediaFormat.MIMETYPE_VIDEO_AVC.equals(mime)) {
+            int height = format.getInteger(MediaFormat.KEY_HEIGHT);
+            int codedHeight = (height + 15) & ~15;
+            if (height < codedHeight && codedHeight == 96) {
+                format.setInteger(MediaFormat.KEY_HEIGHT, codedHeight);
+                name = select(format, mime, false);
+            }
+        }
         if (name != null) return MediaCodec.createByCodecName(name);
         if (tenBit) Log.w(TAG, "No hardware HEVC decoder with advertised P010 output");
         throw new IOException("No compatible hardware decoder");
@@ -306,14 +369,14 @@ final class VideoDecoderLink implements Closeable {
             if (!stream.hevc) format.setByteBuffer("csd-1", stream.pps);
             // Only this worker accesses or releases the codec. close() just wakes the socket.
             if (closed) return;
-            codec = decoder(format, mime, stream.tenBit);
+            codec = decoder(format, mime, stream.tenBit, autoAvc);
             try {
                 decodeOrder = startDecoder(codec, format);
                 semiPlanar = !stream.tenBit && format.getInteger(MediaFormat.KEY_COLOR_FORMAT)
                         == CodecCapabilities.COLOR_FormatYUV420SemiPlanar;
                 if (!stream.tenBit) packer = new CameraYuv(stream.width, stream.height, 0);
                 pixels = new byte[stream.width * stream.height * 3 / (stream.tenBit ? 1 : 2)];
-                Log.i(TAG, name + " decoder=" + codec.getName());
+                Log.i(TAG, name + " decoder=" + codec.getName() + " " + stream.width + "x" + stream.height);
                 out.writeInt(stream.tenBit ? 10 : 0);
                 while (!closed) {
                     // 暂停时只延长两次请求间的等待，读半包或写回受阻仍按 5 秒超时。
