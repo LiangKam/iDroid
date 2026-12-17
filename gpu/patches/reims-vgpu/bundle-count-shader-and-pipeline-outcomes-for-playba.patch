@@ -1,20 +1,16 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LiangKam <lweijin87@gmail.com>
 Date: Thu, 17 Dec 2026 11:32:02 +0800
-Subject: [PATCH] bundle: forward GL viewport, alpha reference and fixed
- restart state
-
-AppleMetalGLRenderer sends all three selectors when presenting inline
-video. Use the existing encoder operations, sharing restart state with
-the explicit-index selector. Check the wire arguments and the transition
-from a custom restart index to fixed restart.
+Subject: [PATCH] bundle: count shader and pipeline outcomes for playback
+ diagnosis
 
 Signed-off-by: LiangKam <lweijin87@gmail.com>
 ---
- guest/bundle/src/RgfxCommandObjects.mm  | 16 ++++++++++++++
- guest/bundle/tests/protocol_members.txt |  6 ++---
- guest/bundle/tests/protocol_tests.mm    | 29 +++++++++++++++++++++----
- 3 files changed, 44 insertions(+), 7 deletions(-)
+ guest/bundle/src/RgfxCommandObjects.mm        | 16 +++++++++
+ guest/bundle/src/RgfxMetalDevice+Pipelines.mm | 33 ++++++++++++++++---
+ guest/bundle/tests/protocol_members.txt       |  6 ++--
+ guest/bundle/tests/protocol_tests.mm          | 29 +++++++++++++---
+ 4 files changed, 73 insertions(+), 11 deletions(-)
 
 diff --git a/guest/bundle/src/RgfxCommandObjects.mm b/guest/bundle/src/RgfxCommandObjects.mm
 index b912eefce9d4e0984ca1022aad92f861f6b89323..15ce79a6ea92932a67668673652090421d8aeacc 100644
@@ -50,6 +46,78 @@ index b912eefce9d4e0984ca1022aad92f861f6b89323..15ce79a6ea92932a6766867365209042
  // The vertex a primitive's flat inputs come from, which the host's encoder draws: mode 0 the
  // first, as without a call, 1 the last (a triangle's third, strip triangle i's vertex i + 2, a
  // line's second), as the Intel UHD 630's encoder answers it (measured, macOS 26.7.1).
+diff --git a/guest/bundle/src/RgfxMetalDevice+Pipelines.mm b/guest/bundle/src/RgfxMetalDevice+Pipelines.mm
+index a8590e9b8ae00d9f58cb5f4d5b4def72a2c5dba6..2014d4d6c5ea79ca52089861f5fb236fc981b7f4 100644
+--- a/guest/bundle/src/RgfxMetalDevice+Pipelines.mm
++++ b/guest/bundle/src/RgfxMetalDevice+Pipelines.mm
+@@ -4,6 +4,20 @@
+  */
+ 
+ #import "RgfxMetalDevice+Pipelines.h"
++#include <atomic>
++#include <cstdio>
++static void traceStage(const char *name, NSUInteger size, NSUInteger magic, id output, NSError *err)
++{
++	static std::atomic<unsigned> count{0};
++	if (count.fetch_add(1) >= 100) return;
++	NSString *file = [NSTemporaryDirectory() stringByAppendingPathComponent:@"stage2139.txt"];
++	FILE *fp = fopen(file.fileSystemRepresentation, "a");
++	if (fp) {
++		fprintf(fp, "%s %lu %lx %s %s %ld\n", name, (unsigned long)size, (unsigned long)magic,
++		        output ? "ok" : "failed", err ? err.domain.UTF8String : "-", (long)err.code);
++		fclose(fp);
++	}
++}
+ #include "RgfxLogOnce.hpp"
+ 
+ #import "RgfxArgumentEncoder.h"
+@@ -216,7 +230,12 @@ std::map<RgfxShadowKey, id<MTLLibrary>> &keptShadows()
+ 	const void *bytes = nullptr;
+ 	size_t size = 0;
+ 	dispatch_data_t map = dispatch_data_create_map(data, &bytes, &size);
+-	id<MTLLibrary> lib = [self rgfxLibraryWithBytes:bytes length:size file:nullptr error:error];
++	NSError *reason = nil;
++	id<MTLLibrary> lib = [self rgfxLibraryWithBytes:bytes length:size file:nullptr error:&reason];
++	if (error) *error = reason;
++	uint32_t tag = 0;
++	if (size >= 4) __builtin_memcpy(&tag, bytes, 4);
++	traceStage("data", size, tag, lib, reason);
+ 	[self rgfxKeepSource:map ofLibrary:lib];
+ 	return lib;
+ }
+@@ -561,7 +580,8 @@ std::map<RgfxShadowKey, id<MTLLibrary>> &keptShadows()
+                                  error:(__autoreleasing NSError **)error
+ {
+ 	BOOL tasks = [IOGPUMetalDevice instancesRespondToSelector:_cmd];
+-	return RgfxCompileOverMetal(
++	NSError *reason = nil;
++	id<MTLLibrary> compiled = RgfxCompileOverMetal(
+ 	    ^id<MTLLibrary>(NSError *__autoreleasing *e) {
+ 		    if (!tasks)
+ 			    return [super newLibraryWithSource:source options:options error:e];
+@@ -570,7 +590,10 @@ std::map<RgfxShadowKey, id<MTLLibrary>> &keptShadows()
+ 	    ^id<MTLLibrary>(dispatch_data_t data, NSError *__autoreleasing *e) {
+ 		    return [self newLibraryWithData:data error:e];
+ 	    },
+-	    error);
++	    &reason);
++	traceStage("source", source.length, tasks, compiled, reason);
++	if (error) *error = reason;
++	return compiled;
+ }
+ 
+ - (void)newLibraryWithSource:(NSString *)source
+@@ -817,7 +840,9 @@ static State rgfxUnlessRefused(State state, NSError *__autoreleasing *error)
+ 	                                                         known:[self knownPipelines]
+ 	                                                         error:error];
+ 	[state rgfxRegisterWithReplyReader:[self replyReader]];
+-	return rgfxUnlessRefused(state, error);
++	id<MTLRenderPipelineState> result = rgfxUnlessRefused(state, error);
++	traceStage("pipeline", descriptor.vertexFunction != nil, descriptor.fragmentFunction != nil, result, (!result && error) ? *error : nil);
++	return result;
+ }
+ 
+ - (id<MTLRenderPipelineState>)
 diff --git a/guest/bundle/tests/protocol_members.txt b/guest/bundle/tests/protocol_members.txt
 index 2b431c5012ca7ca1cfff19b9a4e00c0184156536..ce5b3cf81c85d10c6549f94250d55d8820d90409 100644
 --- a/guest/bundle/tests/protocol_members.txt
