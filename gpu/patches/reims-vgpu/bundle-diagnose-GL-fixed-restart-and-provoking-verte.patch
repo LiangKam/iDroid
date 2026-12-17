@@ -1,21 +1,17 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LiangKam <lweijin87@gmail.com>
 Date: Thu, 17 Dec 2026 11:32:02 +0800
-Subject: [PATCH] bundle: forward viewport transform and alpha test reference
-
-AppleMetalGLRenderer sets both before drawing inline video. Connect
-the selectors to the existing wire operations and check the state
-changes on a render encoder.
+Subject: [PATCH] bundle: diagnose GL fixed restart and provoking vertex state
 
 Signed-off-by: LiangKam <lweijin87@gmail.com>
 ---
- guest/bundle/src/RgfxCommandObjects.mm  |  9 +++++++++
- guest/bundle/tests/protocol_members.txt |  4 ++--
+ guest/bundle/src/RgfxCommandObjects.mm  | 23 ++++++++++++++++++++++-
+ guest/bundle/tests/protocol_members.txt |  6 +++---
  guest/bundle/tests/protocol_tests.mm    | 16 ++++++++++++++++
- 3 files changed, 27 insertions(+), 2 deletions(-)
+ 3 files changed, 41 insertions(+), 4 deletions(-)
 
 diff --git a/guest/bundle/src/RgfxCommandObjects.mm b/guest/bundle/src/RgfxCommandObjects.mm
-index b912eefce9d4e0984ca1022aad92f861f6b89323..5b9de7ae60b76746ec58600bfb735682ba3faf46 100644
+index b912eefce9d4e0984ca1022aad92f861f6b89323..eccd225edcc8d36ebee351d7791f2072b77b3e68 100644
 --- a/guest/bundle/src/RgfxCommandObjects.mm
 +++ b/guest/bundle/src/RgfxCommandObjects.mm
 @@ -4527,6 +4527,15 @@ RGFX_LOG_UNRECOGNIZED
@@ -34,8 +30,36 @@ index b912eefce9d4e0984ca1022aad92f861f6b89323..5b9de7ae60b76746ec58600bfb735682
  - (void)setViewport:(MTLViewport)viewport
  {
  	_enc->renderSetViewport(viewport.originX, viewport.originY, viewport.width, viewport.height,
+@@ -5956,6 +5965,15 @@ RGFX_LOG_UNRECOGNIZED
+ // an enabled one came before it. The GL renderer sends this before its draws, not enabled on the
+ // 630 whatever GL's restart state, and restarts GL's strips itself; where an encoder answers
+ // neither, it writes "setPrimitiveRestartEnabled:index: unsupported!" to stderr once a process.
++- (void)setPrimitiveRestartEnabled:(BOOL)enabled
++{
++	if (enabled)
++		_enc->renderSetPrimitiveRestartEnabled(kRgfxRestartAtAllOnes, true);
++	else if (_restartSet)
++		_enc->renderSetPrimitiveRestartEnabled(kRgfxRestartAtAllOnes, false);
++	_restartSet = enabled;
++	_restartIndex = kRgfxRestartAtAllOnes;
++}
+ - (void)setPrimitiveRestartEnabled:(BOOL)enabled index:(NSUInteger)index
+ {
+ 	if (enabled) {
+@@ -5975,7 +5993,10 @@ RGFX_LOG_UNRECOGNIZED
+ // line's second), as the Intel UHD 630's encoder answers it (measured, macOS 26.7.1).
+ - (void)setProvokingVertexMode:(NSUInteger)mode
+ {
+-	_enc->renderSetProvokingVertexMode(mode);
++	if (mode > 1)
++		_enc->renderSetProvokingVertexMode(mode);
++	else if (mode == 1)
++		RGFX_UNSUPPORTED("last provoking vertex");
+ }
+ 
+ // A tile dispatch over part of the tiles. The wire has its op
 diff --git a/guest/bundle/tests/protocol_members.txt b/guest/bundle/tests/protocol_members.txt
-index 2b431c5012ca7ca1cfff19b9a4e00c0184156536..915045b61179c1fe516715d180cd3dace96bc54c 100644
+index 2b431c5012ca7ca1cfff19b9a4e00c0184156536..ce5b3cf81c85d10c6549f94250d55d8820d90409 100644
 --- a/guest/bundle/tests/protocol_members.txt
 +++ b/guest/bundle/tests/protocol_members.txt
 @@ -1777,7 +1777,7 @@ endEncodingAndRetrieveProgramAddressTable implemented
@@ -47,6 +71,15 @@ index 2b431c5012ca7ca1cfff19b9a4e00c0184156536..915045b61179c1fe516715d180cd3dac
  setClipPlane:p2:p3:p4:atIndex: absent %spi-neither
  setColorResolveTexture:slice:depthPlane:level:atIndex: absent %spi-neither
  setColorResolveTexture:slice:depthPlane:level:yInvert:atIndex: absent %spi-neither
+@@ -1800,7 +1800,7 @@ setObjectIntersectionFunctionTables:withBufferRange: partial ray tracing
+ setObjectVisibleFunctionTable:atBufferIndex: partial function pointers
+ setObjectVisibleFunctionTables:withBufferRange: partial function pointers
+ setPointSize: absent %spi-neither
+-setPrimitiveRestartEnabled: absent %spi-neither
++setPrimitiveRestartEnabled: implemented
+ setPrimitiveRestartEnabled:index: implemented
+ setProvokingVertexMode: implemented
+ setStencilCleared gap what Metal's encoder does with it is not established; this does nothing
 @@ -1811,7 +1811,7 @@ setTransformFeedbackState: absent %spi-neither
  setTriangleFrontFillMode:backFillMode: absent %spi-neither
  setVertexAmplificationMode:value: unsupported a vertex amplification mode

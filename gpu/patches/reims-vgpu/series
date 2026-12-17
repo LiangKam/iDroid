@@ -38,4 +38,4 @@ Collect-deferred-pipeline-answers-in-a-single-table-.patch
 copied-compare-clean-chunks-before-taking-a-snapshot.patch
 bundle-size-a-function-s-bitcode-from-its-wrapper-wh.patch
 bundle-unify-separate-depth-and-stencil-attachments-.patch
-bundle-forward-viewport-transform-and-alpha-test-ref.patch
+bundle-diagnose-GL-fixed-restart-and-provoking-verte.patch
