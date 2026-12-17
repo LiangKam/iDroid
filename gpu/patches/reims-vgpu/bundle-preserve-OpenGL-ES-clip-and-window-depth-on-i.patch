@@ -6,29 +6,62 @@ Subject: [PATCH] bundle: preserve OpenGL ES clip and window depth on iOS
 Upstream-Status: Pending
 Signed-off-by: LiangKam <lweijin87@gmail.com>
 ---
- guest/bundle/src/RgfxCommandObjects.mm        | 17 ++++++
- guest/bundle/src/RgfxGLLowering.cpp           | 59 ++++++++++++++++++-
+ guest/bundle/src/RgfxCommandObjects.mm        | 47 ++++++++---
+ guest/bundle/src/RgfxGLLowering.cpp           | 79 ++++++++++++++++++-
  guest/bundle/src/RgfxGLLowering.hpp           |  5 +-
+ guest/bundle/src/RgfxGLViewports.hpp          | 37 +++++++++
  guest/bundle/src/RgfxMetalDevice+Pipelines.mm |  3 +
  guest/bundle/src/RgfxRenderPipelineState.h    |  1 +
- guest/bundle/tests/gl_tests.mm                | 31 ++++++++++
- 6 files changed, 113 insertions(+), 3 deletions(-)
+ guest/bundle/tests/gl_tests.mm                | 62 +++++++++++++++
+ 7 files changed, 219 insertions(+), 15 deletions(-)
+ create mode 100644 guest/bundle/src/RgfxGLViewports.hpp
 
 diff --git a/guest/bundle/src/RgfxCommandObjects.mm b/guest/bundle/src/RgfxCommandObjects.mm
-index f14d466e4c13947dbe35e5ddda8851d2a86e5532..73f91db6f189470434d62038027f5604215cdaf6 100644
+index 06f6582e963ccf51c03693a5ecc431a929305c23..1cc79bb8c4870e19041ad0985d5f3cd73cea2494 100644
 --- a/guest/bundle/src/RgfxCommandObjects.mm
 +++ b/guest/bundle/src/RgfxCommandObjects.mm
-@@ -4334,6 +4334,9 @@ static bool rgfxHostRanSignals(const RgfxCbComplete *msg)
+@@ -56,6 +56,7 @@
+ #import "RgfxCommandObjects.h"
+ #include "RgfxLogOnce.hpp"
+ #import "RgfxBuffer.h"
++#include "RgfxGLViewports.hpp"
+ #import "RgfxComputePipelineState.h"
+ #import "RgfxEvent.h"
+ #import "RgfxFence.h"
+@@ -4334,6 +4335,8 @@ static bool rgfxHostRanSignals(const RgfxCbComplete *msg)
  #pragma clang attribute push(__attribute__((objc_externally_retained)), apply_to = objc_method)
  
  @implementation RgfxRenderCommandEncoder {
-+	MTLViewport _lastViewport;
-+	bool _hasViewport;
++	RgfxGLViewports _viewports;
 +	bool _glDepth;
  	RgfxEncoder *_enc; // borrowed: the command buffer's encoder, or the segment below
  	// A parallel pass's sub-encoder's own stream, which the pass joins into its command buffer's
  	// at its end (RgfxEncoder::SegmentOf); null for an encoder of its own pass.
-@@ -4512,6 +4515,13 @@ RGFX_LOG_UNRECOGNIZED
+@@ -4509,9 +4512,37 @@ RGFX_LOG_UNRECOGNIZED
+ 
+ // --- state -------------------------------------------------------------------
+ 
++- (void)rgfxApplyViewports
++{
++	if (_viewports.single) {
++		const MTLViewport v = _viewports.at(0, _glDepth);
++		_enc->renderSetViewport(v.originX, v.originY, v.width, v.height, v.znear, v.zfar);
++		return;
++	}
++	const size_t count = _viewports.array.size();
++	std::vector<RgfxViewportElem> elems(count);
++	for (size_t i = 0; i < count; i++) {
++		const MTLViewport v = _viewports.at(i, _glDepth);
++		elems[i].origin_x_bits = f64bits(v.originX);
++		elems[i].origin_y_bits = f64bits(v.originY);
++		elems[i].width_bits = f64bits(v.width);
++		elems[i].height_bits = f64bits(v.height);
++		elems[i].znear_bits = f64bits(v.znear);
++		elems[i].zfar_bits = f64bits(v.zfar);
++	}
++	_enc->renderSetViewports(elems.empty() ? nullptr : elems.data(), static_cast<uint32_t>(count));
++}
++
  - (void)setRenderPipelineState:(id<MTLRenderPipelineState>)pipelineState
  {
  	if (pipelineState != _pipeline) {
@@ -36,36 +69,43 @@ index f14d466e4c13947dbe35e5ddda8851d2a86e5532..73f91db6f189470434d62038027f5604
 +		                [(RgfxRenderPipelineState *)pipelineState rgfxGLDepth];
 +		if (_glDepth != gl) {
 +			_glDepth = gl;
-+			if (_hasViewport)
-+				[self setViewport:_lastViewport];
++			if (_viewports.single || !_viewports.array.empty())
++				[self rgfxApplyViewports];
 +		}
  		_pipeline = pipelineState;
  		if ([(id)pipelineState isKindOfClass:[RgfxRenderPipelineState class]])
  			_air = [(RgfxRenderPipelineState *)pipelineState rgfxStageArguments];
-@@ -4539,11 +4549,18 @@ RGFX_LOG_UNRECOGNIZED
+@@ -4539,21 +4570,13 @@ RGFX_LOG_UNRECOGNIZED
  }
  - (void)setViewport:(MTLViewport)viewport
  {
-+	_lastViewport = viewport;
-+	_hasViewport = true;
-+	// AppleMetalGLRenderer supplies the window depth at GL z=0 and z=1.
-+	// After mapping clip depth, Metal's near end corresponds to GL z=-1.
-+	if (_glDepth)
-+		viewport.znear = 2 * viewport.znear - viewport.zfar;
- 	_enc->renderSetViewport(viewport.originX, viewport.originY, viewport.width, viewport.height,
- 	                        viewport.znear, viewport.zfar);
+-	_enc->renderSetViewport(viewport.originX, viewport.originY, viewport.width, viewport.height,
+-	                        viewport.znear, viewport.zfar);
++	_viewports.set(viewport);
++	[self rgfxApplyViewports];
  }
  - (void)setViewports:(const MTLViewport *)viewports count:(NSUInteger)count
  {
-+	_hasViewport = false;
- 	std::vector<RgfxViewportElem> elems(count);
- 	for (NSUInteger i = 0; i < count; i++) {
- 		elems[i].origin_x_bits = f64bits(viewports[i].originX);
+-	std::vector<RgfxViewportElem> elems(count);
+-	for (NSUInteger i = 0; i < count; i++) {
+-		elems[i].origin_x_bits = f64bits(viewports[i].originX);
+-		elems[i].origin_y_bits = f64bits(viewports[i].originY);
+-		elems[i].width_bits = f64bits(viewports[i].width);
+-		elems[i].height_bits = f64bits(viewports[i].height);
+-		elems[i].znear_bits = f64bits(viewports[i].znear);
+-		elems[i].zfar_bits = f64bits(viewports[i].zfar);
+-	}
+-	_enc->renderSetViewports(elems.empty() ? nullptr : elems.data(), static_cast<uint32_t>(count));
++	_viewports.set(viewports, count);
++	[self rgfxApplyViewports];
+ }
+ - (void)setScissorRect:(MTLScissorRect)rect
+ {
 diff --git a/guest/bundle/src/RgfxGLLowering.cpp b/guest/bundle/src/RgfxGLLowering.cpp
-index 879204024398472ad19e44edbab749f3419fd341..f0b54a675a0ab694c8eeb826755f77e21bf26af4 100644
+index 879204024398472ad19e44edbab749f3419fd341..87d26a8939ee0095e45a50908e7b748278852b64 100644
 --- a/guest/bundle/src/RgfxGLLowering.cpp
 +++ b/guest/bundle/src/RgfxGLLowering.cpp
-@@ -790,7 +790,50 @@ bool RgfxGLSortDeclarations(std::string &text)
+@@ -790,7 +790,70 @@ bool RgfxGLSortDeclarations(std::string &text)
  	return true;
  }
  
@@ -85,11 +125,31 @@ index 879204024398472ad19e44edbab749f3419fd341..f0b54a675a0ab694c8eeb826755f77e2
 +			inside = false;
 +		if (!inside || line.rfind("  ret ", 0) != 0)
 +			continue;
-+		const size_t value = line.find(" %", 6);
-+		if (value == std::string::npos)
-+			continue;
++		// LLVM prints a type, an operand and optional metadata. Commas inside
++		// a literal vector, aggregate or constant expression belong to the operand.
++		auto boundary = [&](size_t start, char delimiter) {
++			unsigned depth = 0;
++			bool quoted = false;
++			for (size_t i = start; i < line.size(); ++i) {
++				const char c = line[i];
++				if (c == '"')
++					quoted = !quoted;
++				if (quoted)
++					continue;
++				if (c == delimiter && depth == 0)
++					return i;
++				if (c == '<' || c == '{' || c == '[' || c == '(')
++					++depth;
++				else if (c == '>' || c == '}' || c == ']' || c == ')')
++					--depth;
++			}
++			return line.size();
++		};
++		const size_t value = boundary(6, ' ');
++		if (value == line.size())
++			continue; // ret void
 +		const std::string type = line.substr(6, value - 6);
-+		const std::string result = line.substr(value + 1, line.find(',', value) - value - 1);
++		const std::string result = line.substr(value + 1, boundary(value + 1, ',') - value - 1);
 +		const std::string p = "%rgfx.depth." + std::to_string(serial++) + ".";
 +		const std::string vec = "<4 x float>";
 +		const bool aggregate = type != vec;
@@ -117,7 +177,7 @@ index 879204024398472ad19e44edbab749f3419fd341..f0b54a675a0ab694c8eeb826755f77e2
  {
  	std::vector<std::string> lines;
  	for (size_t at = 0; at <= text.size();) {
-@@ -914,6 +957,13 @@ bool RgfxGLNormalizeStageText(std::string &text, const RgfxGLSignature &signatur
+@@ -914,6 +977,13 @@ bool RgfxGLNormalizeStageText(std::string &text, const RgfxGLSignature &signatur
  	    refOp(named.ops[0], entry) && node(entry, e) && e.ops.size() >= 3 && refOp(e.ops[1], outputsAt) &&
  	    refOp(e.ops[2], inputsAt) && node(outputsAt, outputs) && node(inputsAt, inputs)) {
  		for (size_t i = 0; i < outputs.ops.size(); i++) {
@@ -131,7 +191,7 @@ index 879204024398472ad19e44edbab749f3419fd341..f0b54a675a0ab694c8eeb826755f77e2
  			unsigned n = 0;
  			if (refOp(outputs.ops[i], n) && n < nodeLine.size() && nodeLine[n] < lines.size())
  				changed |= normalizeNode(lines[nodeLine[n]], false,
-@@ -1903,7 +1953,12 @@ bool RgfxLowerGLIR(const uint8_t *ir, size_t irLength, const uint8_t *plugin, si
+@@ -1903,7 +1973,12 @@ bool RgfxLowerGLIR(const uint8_t *ir, size_t irLength, const uint8_t *plugin, si
  		if (printed != nullptr)
  			l.disposeMessage(printed);
  		const bool sorted = RgfxGLSortDeclarations(text);
@@ -161,6 +221,49 @@ index ed73fc3040cccb5037c3516c3131898355a5eef6..c47bc41aa01a9ebb7e43c7d37140ad4a
  
  /// Puts the function declarations of `text`, a module as LLVM prints it (its lines that start
  /// "declare "), in the order of their names, each in the place of one of them, and leaves every
+diff --git a/guest/bundle/src/RgfxGLViewports.hpp b/guest/bundle/src/RgfxGLViewports.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..6039b9c024df37c2dec1a4a468a7c40df9e119b4
+--- /dev/null
++++ b/guest/bundle/src/RgfxGLViewports.hpp
+@@ -0,0 +1,37 @@
++// SPDX-License-Identifier: GPL-2.0-or-later OR LGPL-3.0-or-later
++
++#pragma once
++
++#import <Metal/Metal.h>
++#include <vector>
++
++// Keep the caller's values so switching depth conventions never compounds a conversion.
++struct RgfxGLViewports {
++	bool single = false;
++	MTLViewport scalar{};
++	std::vector<MTLViewport> array;
++
++	void set(MTLViewport viewport)
++	{
++		single = true;
++		scalar = viewport;
++		array.clear();
++	}
++
++	void set(const MTLViewport *viewports, size_t count)
++	{
++		single = false;
++		array.clear();
++		if (count)
++			array.assign(viewports, viewports + count);
++	}
++
++	MTLViewport at(size_t i, bool glDepth) const
++	{
++		MTLViewport v = single ? scalar : array[i];
++		// The supplied near value is GL window depth at z=0. Metal starts at GL z=-1.
++		if (glDepth)
++			v.znear = 2 * v.znear - v.zfar;
++		return v;
++	}
++};
 diff --git a/guest/bundle/src/RgfxMetalDevice+Pipelines.mm b/guest/bundle/src/RgfxMetalDevice+Pipelines.mm
 index 0caf9ab79d3ce3c38bee4242f308a0b42914947e..cf988b2c4849656907c8bb5a550aa6874cecd26f 100644
 --- a/guest/bundle/src/RgfxMetalDevice+Pipelines.mm
@@ -188,13 +291,34 @@ index 0b7deea17ce7ab26439328ccc9848fbf17d88d0b..332a783db28733f8afc7e9374c1ba4cd
  /// Creates a render pipeline state from `descriptor`, mapping it into
  /// RgfxRenderPipelineParams and serialising an RGFX_CMD_RENDER_PIPELINE_CREATE.
 diff --git a/guest/bundle/tests/gl_tests.mm b/guest/bundle/tests/gl_tests.mm
-index 7f2c78327d5a0bb8f0e01daefa9b4c6648858a6d..446dd7bade4b4130099e601592f2d76ea874500f 100644
+index 7f2c78327d5a0bb8f0e01daefa9b4c6648858a6d..37e22c22150df7d94bde074fa3fddb47fc9a3f33 100644
 --- a/guest/bundle/tests/gl_tests.mm
 +++ b/guest/bundle/tests/gl_tests.mm
-@@ -940,6 +940,37 @@ const char kBufferNormalized[] = R"AIR(!air.fragment = !{!0}
+@@ -52,6 +52,7 @@
+ 
+ #include "RgfxAirArguments.hpp"
+ #include "RgfxGLLowering.hpp"
++#include "RgfxGLViewports.hpp"
+ #include "RgfxLibraryKey.hpp"
+ #include "RgfxMetallibWriter.hpp"
+ #include "rgfx_test_ring.hpp" // CHECK, g_checks
+@@ -940,6 +941,67 @@ const char kBufferNormalized[] = R"AIR(!air.fragment = !{!0}
  
  void test_stage_metadata_normalized()
  {
++	{
++		RgfxGLViewports state;
++		MTLViewport v[] = {{0, 0, 4, 4, 0.5, 1}, {0, 0, 4, 4, 0.25, 0.75}};
++		state.set(v, 1);
++		CHECK(!state.single && state.at(0, true).znear == 0);
++		CHECK(state.at(0, false).znear == 0.5);
++		state.set(v, 2);
++		v[1].znear = 0;
++		CHECK(state.at(1, true).znear == -0.25);
++		CHECK(state.at(1, false).znear == 0.25);
++		state.set(v[0]);
++		CHECK(state.single && state.at(0, true).znear == 0);
++	}
 +	// An iOS GL position may be the whole return or follow another output.
 +	// The helper's return, the varying and the ordinary metadata-only path stay intact.
 +	{
@@ -225,6 +349,23 @@ index 7f2c78327d5a0bb8f0e01daefa9b4c6648858a6d..446dd7bade4b4130099e601592f2d76e
 +		CHECK(text.find("extractvalue { float, <4 x float> } %a, 1") != std::string::npos);
 +		CHECK(text.find("insertvalue { float, <4 x float> } %a, <4 x float> %rgfx.depth.0.mapped, 1") !=
 +		      std::string::npos);
++
++		const std::string literal = "<float 0.0, float 0.0, float -1.0, float 1.0>";
++		text = "define <4 x float> @\"#main\"(i1 %c, <4 x float> %v) {\n"
++		       "  br i1 %c, label %a, label %b\na:\n  ret <4 x float> " + literal +
++		       ", !dbg !9\nb:\n  ret <4 x float> %v\n}\n" + meta + "!1 = !{!3}\n";
++		CHECK(RgfxGLNormalizeStageText(text, {}, "#main"));
++		CHECK(text.find("extractelement <4 x float> " + literal + ", i32 2") != std::string::npos);
++		CHECK(text.find("ret <4 x float> %rgfx.depth.0.mapped, !dbg !9") != std::string::npos);
++		CHECK(text.find("ret <4 x float> %rgfx.depth.1.mapped") != std::string::npos);
++
++		const std::string aggregate = "{ float 7.0, <4 x float> " + literal + " }";
++		text = "define { float, <4 x float> } @\"#main\"() {\n  ret { float, <4 x float> } " +
++		       aggregate + "\n}\n" + meta +
++		       "!1 = !{!4, !3}\n!4 = !{!\"air.vertex_output\", !\"air.arg_type_name\", !\"float\"}\n";
++		CHECK(RgfxGLNormalizeStageText(text, {}, "#main"));
++		CHECK(text.find("extractvalue { float, <4 x float> } " + aggregate + ", 1") != std::string::npos);
++		CHECK(text.find("ret { float, <4 x float> } %rgfx.depth.0.out") != std::string::npos);
 +	}
  	{
  		RgfxGLSignature buffers;
