@@ -115,8 +115,8 @@ func maxRegistryID(v value) uint64 {
 }
 
 // Legacy local IPSW installs only have the generated registry. Replace or add the
-// battery service and add the motion sensors' services under AppleARMPE while preserving
-// every other registry entry.
+// battery service and add the motion sensors' and the ringer's services under AppleARMPE
+// while preserving every other registry entry.
 func migrateRegistry(dir string) error {
 	path := filepath.Join(dir, registryFile)
 	v, err := readRegistry(path)
@@ -150,7 +150,7 @@ func migrateRegistry(dir string) error {
 		if !battery {
 			services = append(services, nodeValue(batteryService(next)))
 		}
-		for _, n := range motionServices(&ids{}) {
+		for _, n := range append(motionServices(&ids{}), ringerService(&ids{})) {
 			if !names[vStr(n.name)] {
 				n.id = next.take()
 				services = append(services, nodeValue(n))
@@ -158,9 +158,31 @@ func migrateRegistry(dir string) error {
 		}
 		// The children key already exists on the parsed node.
 		platform.set("children", services)
+		singleFramebufferLayer(v)
+		addBacklightControl(v, next)
 		return writeRegistryAndStamp(dir, v, registryVersion)
 	}
 	return fmt.Errorf("registry has no AppleARMPE node")
+}
+
+// singleFramebufferLayer gives every framebuffer service in the registry the one full-frame
+// layer buildRegistry gives it (framebufferLayers).
+func singleFramebufferLayer(v value) {
+	node, children, ok := registryNodes(v)
+	if !ok {
+		return
+	}
+	if class, _ := node.get("class"); class == vStr("IOMobileFramebufferShim") {
+		if props, i := node.get("props"); i >= 0 {
+			if d, ok := props.(vDict); ok {
+				d.set("IOMFBNumLayers", framebufferLayers())
+				node[i].v = d
+			}
+		}
+	}
+	for _, child := range children {
+		singleFramebufferLayer(child)
+	}
 }
 
 func readRegistry(path string) (value, error) {
@@ -181,4 +203,30 @@ func readRegistry(path string) (value, error) {
 		return nil, fmt.Errorf("invalid registry root")
 	}
 	return v, nil
+}
+
+// Old phone roots can lack the separate DeviceTree file. Their registry still
+// holds the panel properties needed by backlightService.
+func addBacklightControl(v value, next *ids) {
+	node, children, ok := registryNodes(v)
+	if !ok {
+		return
+	}
+	if name, _ := node.get("name"); name == vStr("backlight") {
+		for _, child := range children {
+			service, _, _ := registryNodes(child)
+			if class, _ := service.get("class"); class == vStr("AppleARMBacklight") {
+				return
+			}
+		}
+		props, _ := node.get("props")
+		if d, ok := props.(vDict); ok {
+			service := backlightService(&regNode{props: d}, next)
+			node.set("children", append(children, nodeValue(service)))
+		}
+		return
+	}
+	for _, child := range children {
+		addBacklightControl(child, next)
+	}
 }
