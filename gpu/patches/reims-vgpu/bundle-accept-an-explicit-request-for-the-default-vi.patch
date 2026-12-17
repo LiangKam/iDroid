@@ -10,7 +10,7 @@ Signed-off-by: LiangKam <lweijin87@gmail.com>
  1 file changed, 7 insertions(+)
 
 diff --git a/guest/bundle/src/RgfxCommandObjects.mm b/guest/bundle/src/RgfxCommandObjects.mm
-index 36980e9..d89a086 100644
+index 36980e9ad506a09b0cb7f2da92f61b3f9c509153..d89a08674123194d8dcef2923d86839dcf9cd5d9 100644
 --- a/guest/bundle/src/RgfxCommandObjects.mm
 +++ b/guest/bundle/src/RgfxCommandObjects.mm
 @@ -4511,6 +4511,13 @@ RGFX_LOG_UNRECOGNIZED
