@@ -13,6 +13,7 @@ JAR="$SDK/platforms/android-37.0/android.jar"
 [ -f "$JAR" ] || JAR="$SDK/platforms/android-37/android.jar"
 [ -f "$JAR" ] || { echo "Install Android SDK Platform 37" >&2; exit 1; }
 O=build/apk
+VERSION_NAME=0.0-video2139
 # The version, from git: the name is the last tag's ("v0.3" makes 0.3), with what came after
 # it as git describe says it ("0.3-2-gabc1234", "-dirty" with uncommitted changes); the code
 # is the number of commits, which only grows. Without git (a source archive) VERSION_NAME and
