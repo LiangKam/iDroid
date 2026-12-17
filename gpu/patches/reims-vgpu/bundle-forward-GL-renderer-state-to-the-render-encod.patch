@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LiangKam <lweijin87@gmail.com>
+Date: Thu, 17 Dec 2026 11:20:00 +0800
+Subject: [PATCH] bundle: forward GL renderer state to the render encoder
+
+AppleMetalGLRenderer sets this state before drawing. Expose the existing encoder operations through the Metal selectors so these calls reach the host instead of terminating the guest application.
+
+Signed-off-by: LiangKam <lweijin87@gmail.com>
+---
+ guest/bundle/src/RgfxCommandObjects.mm | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/guest/bundle/src/RgfxCommandObjects.mm b/guest/bundle/src/RgfxCommandObjects.mm
+index 36980e9ad506a09b0cb7f2da92f61b3f9c509153..1899972756c0ee623cd2000ef7a1adff5d6dcb8d 100644
+--- a/guest/bundle/src/RgfxCommandObjects.mm
++++ b/guest/bundle/src/RgfxCommandObjects.mm
+@@ -4511,6 +4511,19 @@ RGFX_LOG_UNRECOGNIZED
+ {
+ 	_enc->renderSetDepthStencilState(rgfxNamed(_enc, depthStencilState));
+ }
++// AppleMetalGLRenderer sets these before drawing, including for inline video.
++- (void)setViewportTransformEnabled:(BOOL)enabled
++{
++	_enc->renderSetViewportTransformEnabled(enabled);
++}
++- (void)setAlphaTestReferenceValue:(float)value
++{
++	_enc->renderSetAlphaTestReferenceValue(value);
++}
++- (void)setPointSize:(float)size
++{
++	_enc->renderSetPointSize(size);
++}
+ - (void)setViewport:(MTLViewport)viewport
+ {
+ 	_enc->renderSetViewport(viewport.originX, viewport.originY, viewport.width, viewport.height,
