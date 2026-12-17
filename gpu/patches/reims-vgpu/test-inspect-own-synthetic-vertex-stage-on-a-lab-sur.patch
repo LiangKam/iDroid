@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LiangKam <lweijin87@gmail.com>
+Date: Thu, 17 Dec 2026 13:34:24 +0800
+Subject: [PATCH] test: inspect own synthetic vertex stage on a lab surface
+
+Signed-off-by: LiangKam <lweijin87@gmail.com>
+---
+ guest/bundle/src/RgfxGLLowering.cpp | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/guest/bundle/src/RgfxGLLowering.cpp b/guest/bundle/src/RgfxGLLowering.cpp
+index f0b54a675a0ab694c8eeb826755f77e21bf26af4..cb98d1d82b65cceb8319904281ae856270ce51e4 100644
+--- a/guest/bundle/src/RgfxGLLowering.cpp
++++ b/guest/bundle/src/RgfxGLLowering.cpp
+@@ -1959,6 +1959,26 @@ bool RgfxLowerGLIR(const uint8_t *ir, size_t irLength, const uint8_t *plugin, si
+ 			glVertex = f.name;
+ #endif
+ 		const bool normalized = RgfxGLNormalizeStageText(text, signatureOf(l, module, f.name), glVertex) || sorted;
++		#if TARGET_OS_IOS
++		if (!glVertex.empty() && getenv("TMPDIR")) {
++			std::string dir(getenv("TMPDIR"));
++			if (access((dir+"/owneddepth.flag").c_str(), F_OK)==0) {
++				FILE *probe=fopen((dir+"/mapping2139.txt").c_str(),"a");
++				if (probe) {
++					fprintf(probe,"entry %s transformed %d\n",f.name.c_str(),int(text.find("rgfx.depth")!=std::string::npos));
++					for (size_t i=0;i<text.size();) {
++						size_t end=text.find('\n',i);
++						std::string line=text.substr(i,end-i);
++						if (line.find("define ")==0 || line.find("  ret ")==0 || line.find("air.position")!=std::string::npos)
++							fprintf(probe,"%.180s\n",line.c_str());
++						if (end==std::string::npos)break;
++						i=end+1;
++					}
++					fclose(probe);
++				}
++			}
++		}
++#endif
+ 		// A kernel of a patch control point input is made per stage input descriptor, from its text.
+ 		if (f.stage == RgfxMetallibStage::Kernel && text.find("!\"air.patch_control_point_input\"") != std::string::npos)
+ 			out.stageInText = text;

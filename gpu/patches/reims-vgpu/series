@@ -42,3 +42,4 @@ bundle-lower-iOS-GL-functions-before-creating-a-rend.patch
 bundle-expand-direct-OpenGL-ES-triangle-fans-into-in.patch
 bundle-map-OpenGL-ES-clip-depth-to-Metal-on-iOS.patch
 bundle-handle-quoted-GL-entry-names-in-depth-mapping.patch
+test-inspect-own-synthetic-vertex-stage-on-a-lab-sur.patch
