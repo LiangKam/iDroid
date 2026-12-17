@@ -1,20 +1,16 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LiangKam <lweijin87@gmail.com>
 Date: Thu, 17 Dec 2026 11:32:02 +0800
-Subject: [PATCH] bundle: forward GL viewport, alpha reference and fixed
- restart state
-
-AppleMetalGLRenderer sends all three selectors when presenting inline
-video. Use the existing encoder operations, sharing restart state with
-the explicit-index selector. Check the wire arguments and the transition
-from a custom restart index to fixed restart.
+Subject: [PATCH] bundle: probe writable textures with sampled channel remaps
 
 Signed-off-by: LiangKam <lweijin87@gmail.com>
 ---
  guest/bundle/src/RgfxCommandObjects.mm  | 16 ++++++++++++++
+ guest/bundle/src/RgfxLibrary.mm         |  7 ++++++
+ guest/bundle/src/RgfxTexture.mm         | 10 +++++++++
  guest/bundle/tests/protocol_members.txt |  6 ++---
  guest/bundle/tests/protocol_tests.mm    | 29 +++++++++++++++++++++----
- 3 files changed, 44 insertions(+), 7 deletions(-)
+ 5 files changed, 61 insertions(+), 7 deletions(-)
 
 diff --git a/guest/bundle/src/RgfxCommandObjects.mm b/guest/bundle/src/RgfxCommandObjects.mm
 index b912eefce9d4e0984ca1022aad92f861f6b89323..15ce79a6ea92932a67668673652090421d8aeacc 100644
@@ -50,6 +46,45 @@ index b912eefce9d4e0984ca1022aad92f861f6b89323..15ce79a6ea92932a6766867365209042
  // The vertex a primitive's flat inputs come from, which the host's encoder draws: mode 0 the
  // first, as without a call, 1 the last (a triangle's third, strip triangle i's vertex i + 2, a
  // line's second), as the Intel UHD 630's encoder answers it (measured, macOS 26.7.1).
+diff --git a/guest/bundle/src/RgfxLibrary.mm b/guest/bundle/src/RgfxLibrary.mm
+index 94c67b424f039ac5d1ef34b47b4a5aa0148011b4..ee67c1092008721a5c0802ce56e86895fd4aad38 100644
+--- a/guest/bundle/src/RgfxLibrary.mm
++++ b/guest/bundle/src/RgfxLibrary.mm
+@@ -527,6 +527,13 @@ static bool rgfxMetallibIsDynamic(const uint8_t *bytes, size_t length)
+ 		return nil; // a library must have a route to the host
+ 	}
+ 	RgfxCreated created = serializer->createLibrary(bytes, length, key);
++	if (bytes && length >= 4 && !rgfxMade(created.status)) {
++		uint32_t magic;
++		std::memcpy(&magic, bytes, sizeof(magic));
++		NSString *info = [NSString stringWithFormat:@"magic=%x status=%u", (unsigned)magic, (unsigned)created.status];
++		[info writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"lib2139.txt"]
++		    atomically:YES encoding:NSUTF8StringEncoding error:nil];
++	}
+ 	if (!created.posted) {
+ 		return nil; // the bytes did not fit the control ring
+ 	}
+diff --git a/guest/bundle/src/RgfxTexture.mm b/guest/bundle/src/RgfxTexture.mm
+index c0e57575c55cbda203ddfe4190b753f8dc825914..bad246572937f22d3b4e6a6ddf42bd22e7037325 100644
+--- a/guest/bundle/src/RgfxTexture.mm
++++ b/guest/bundle/src/RgfxTexture.mm
+@@ -1835,6 +1835,16 @@ bool rgfxPromoteMsaaDepthStencilRead(MTLTextureDescriptor *descriptor,
+ 		wire.swizzle = kRgfxDefaultSwizzle;
+ 		wire.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsagePixelFormatView;
+ 	}
++	if (wire.swizzle != kRgfxDefaultSwizzle &&
++	    (wire.usage & (MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget))) {
++		NSString *info = [NSString stringWithFormat:@"%lu x %lu fmt=%lu usage=%x sw=%x",
++		                 (unsigned long)descriptor.width, (unsigned long)descriptor.height,
++		                 (unsigned long)descriptor.pixelFormat, (unsigned)wire.usage, (unsigned)wire.swizzle];
++		[info writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"tex2139.txt"]
++		    atomically:YES encoding:NSUTF8StringEncoding error:nil];
++		wire.swizzle = kRgfxDefaultSwizzle;
++		wire.usage |= MTLTextureUsagePixelFormatView | MTLTextureUsageShaderRead;
++	}
+ 	if (rgfxPromoteMsaaDepthStencilRead(descriptor, desc)) {
+ 		wire.usage |= static_cast<uint32_t>(MTLTextureUsageShaderRead);
+ 		created = serializer->createTexture(wire, heap, heapOffset,
 diff --git a/guest/bundle/tests/protocol_members.txt b/guest/bundle/tests/protocol_members.txt
 index 2b431c5012ca7ca1cfff19b9a4e00c0184156536..ce5b3cf81c85d10c6549f94250d55d8820d90409 100644
 --- a/guest/bundle/tests/protocol_members.txt
