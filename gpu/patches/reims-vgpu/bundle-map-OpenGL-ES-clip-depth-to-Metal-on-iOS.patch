@@ -1,0 +1,184 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LiangKam <lweijin87@gmail.com>
+Date: Thu, 17 Dec 2026 13:27:22 +0800
+Subject: [PATCH] bundle: map OpenGL ES clip depth to Metal on iOS
+
+Signed-off-by: LiangKam <lweijin87@gmail.com>
+---
+ guest/bundle/src/RgfxCommandObjects.mm        | 17 ++++++
+ guest/bundle/src/RgfxGLLowering.cpp           | 58 ++++++++++++++++++-
+ guest/bundle/src/RgfxGLLowering.hpp           |  3 +-
+ guest/bundle/src/RgfxMetalDevice+Pipelines.mm |  3 +
+ guest/bundle/src/RgfxRenderPipelineState.h    |  1 +
+ 5 files changed, 79 insertions(+), 3 deletions(-)
+
+diff --git a/guest/bundle/src/RgfxCommandObjects.mm b/guest/bundle/src/RgfxCommandObjects.mm
+index f14d466e4c13947dbe35e5ddda8851d2a86e5532..73f91db6f189470434d62038027f5604215cdaf6 100644
+--- a/guest/bundle/src/RgfxCommandObjects.mm
++++ b/guest/bundle/src/RgfxCommandObjects.mm
+@@ -4334,6 +4334,9 @@ static bool rgfxHostRanSignals(const RgfxCbComplete *msg)
+ #pragma clang attribute push(__attribute__((objc_externally_retained)), apply_to = objc_method)
+ 
+ @implementation RgfxRenderCommandEncoder {
++	MTLViewport _lastViewport;
++	bool _hasViewport;
++	bool _glDepth;
+ 	RgfxEncoder *_enc; // borrowed: the command buffer's encoder, or the segment below
+ 	// A parallel pass's sub-encoder's own stream, which the pass joins into its command buffer's
+ 	// at its end (RgfxEncoder::SegmentOf); null for an encoder of its own pass.
+@@ -4512,6 +4515,13 @@ RGFX_LOG_UNRECOGNIZED
+ - (void)setRenderPipelineState:(id<MTLRenderPipelineState>)pipelineState
+ {
+ 	if (pipelineState != _pipeline) {
++		const bool gl = [(id)pipelineState isKindOfClass:[RgfxRenderPipelineState class]] &&
++		                [(RgfxRenderPipelineState *)pipelineState rgfxGLDepth];
++		if (_glDepth != gl) {
++			_glDepth = gl;
++			if (_hasViewport)
++				[self setViewport:_lastViewport];
++		}
+ 		_pipeline = pipelineState;
+ 		if ([(id)pipelineState isKindOfClass:[RgfxRenderPipelineState class]])
+ 			_air = [(RgfxRenderPipelineState *)pipelineState rgfxStageArguments];
+@@ -4539,11 +4549,18 @@ RGFX_LOG_UNRECOGNIZED
+ }
+ - (void)setViewport:(MTLViewport)viewport
+ {
++	_lastViewport = viewport;
++	_hasViewport = true;
++	// AppleMetalGLRenderer supplies the window depth at GL z=0 and z=1.
++	// After mapping clip depth, Metal's near end corresponds to GL z=-1.
++	if (_glDepth)
++		viewport.znear = 2 * viewport.znear - viewport.zfar;
+ 	_enc->renderSetViewport(viewport.originX, viewport.originY, viewport.width, viewport.height,
+ 	                        viewport.znear, viewport.zfar);
+ }
+ - (void)setViewports:(const MTLViewport *)viewports count:(NSUInteger)count
+ {
++	_hasViewport = false;
+ 	std::vector<RgfxViewportElem> elems(count);
+ 	for (NSUInteger i = 0; i < count; i++) {
+ 		elems[i].origin_x_bits = f64bits(viewports[i].originX);
+diff --git a/guest/bundle/src/RgfxGLLowering.cpp b/guest/bundle/src/RgfxGLLowering.cpp
+index 879204024398472ad19e44edbab749f3419fd341..0600dea3d7107afdc606156d73ff70e35a6216e1 100644
+--- a/guest/bundle/src/RgfxGLLowering.cpp
++++ b/guest/bundle/src/RgfxGLLowering.cpp
+@@ -790,7 +790,49 @@ bool RgfxGLSortDeclarations(std::string &text)
+ 	return true;
+ }
+ 
+-bool RgfxGLNormalizeStageText(std::string &text, const RgfxGLSignature &signature)
++// GL clips at -w and w, Metal at 0 and w. Transform only air.position of the
++// GL vertex entry, leaving varyings and any helper functions alone. The encoder
++// expands the viewport range by the inverse mapping to keep window depth.
++static bool mapGLDepth(std::vector<std::string> &lines, const std::string &entry, size_t field)
++{
++	bool inside = false;
++	unsigned serial = 0;
++	for (std::string &line : lines) {
++		if (line.rfind("define ", 0) == 0)
++			inside = line.find("@" + entry + "(") != std::string::npos;
++		if (line == "}")
++			inside = false;
++		if (!inside || line.rfind("  ret ", 0) != 0)
++			continue;
++		const size_t value = line.find(" %", 6);
++		if (value == std::string::npos)
++			continue;
++		const std::string type = line.substr(6, value - 6);
++		const std::string result = line.substr(value + 1, line.find(',', value) - value - 1);
++		const std::string p = "%rgfx.depth." + std::to_string(serial++) + ".";
++		const std::string vec = "<4 x float>";
++		const bool aggregate = type != vec;
++		std::string pos = result, code;
++		if (aggregate) {
++			pos = p + "pos";
++			code = "  " + pos + " = extractvalue " + type + " " + result + ", " + std::to_string(field) + "\n";
++		}
++		code += "  " + p + "z = extractelement " + vec + " " + pos + ", i32 2\n";
++		code += "  " + p + "w = extractelement " + vec + " " + pos + ", i32 3\n";
++		code += "  " + p + "sum = fadd float " + p + "z, " + p + "w\n";
++		code += "  " + p + "new = fmul float " + p + "sum, 5.000000e-01\n";
++		code += "  " + p + "mapped = insertelement " + vec + " " + pos + ", float " + p + "new, i32 2\n";
++		if (aggregate)
++			code += "  " + p + "out = insertvalue " + type + " " + result + ", " + vec + " " +
++			        p + "mapped, " + std::to_string(field) + "\n";
++		line.replace(value + 1, result.size(), p + (aggregate ? "out" : "mapped"));
++		line.insert(0, code);
++	}
++	return serial != 0;
++}
++
++bool RgfxGLNormalizeStageText(std::string &text, const RgfxGLSignature &signature,
++                              const std::string &glVertex)
+ {
+ 	std::vector<std::string> lines;
+ 	for (size_t at = 0; at <= text.size();) {
+@@ -914,6 +956,13 @@ bool RgfxGLNormalizeStageText(std::string &text, const RgfxGLSignature &signatur
+ 	    refOp(named.ops[0], entry) && node(entry, e) && e.ops.size() >= 3 && refOp(e.ops[1], outputsAt) &&
+ 	    refOp(e.ops[2], inputsAt) && node(outputsAt, outputs) && node(inputsAt, inputs)) {
+ 		for (size_t i = 0; i < outputs.ops.size(); i++) {
++			if (!glVertex.empty()) {
++				unsigned id = 0;
++				NodeText field;
++				if (refOp(outputs.ops[i], id) && node(id, field) && !field.ops.empty() &&
++				    field.ops.front() == "!\"air.position\"")
++					changed |= mapGLDepth(lines, glVertex, i);
++			}
+ 			unsigned n = 0;
+ 			if (refOp(outputs.ops[i], n) && n < nodeLine.size() && nodeLine[n] < lines.size())
+ 				changed |= normalizeNode(lines[nodeLine[n]], false,
+@@ -1903,7 +1952,12 @@ bool RgfxLowerGLIR(const uint8_t *ir, size_t irLength, const uint8_t *plugin, si
+ 		if (printed != nullptr)
+ 			l.disposeMessage(printed);
+ 		const bool sorted = RgfxGLSortDeclarations(text);
+-		const bool normalized = RgfxGLNormalizeStageText(text, signatureOf(l, module, f.name)) || sorted;
++		std::string glVertex;
++#if TARGET_OS_IOS
++		if (f.stage == RgfxMetallibStage::Vertex)
++			glVertex = f.name;
++#endif
++		const bool normalized = RgfxGLNormalizeStageText(text, signatureOf(l, module, f.name), glVertex) || sorted;
+ 		// A kernel of a patch control point input is made per stage input descriptor, from its text.
+ 		if (f.stage == RgfxMetallibStage::Kernel && text.find("!\"air.patch_control_point_input\"") != std::string::npos)
+ 			out.stageInText = text;
+diff --git a/guest/bundle/src/RgfxGLLowering.hpp b/guest/bundle/src/RgfxGLLowering.hpp
+index ed73fc3040cccb5037c3516c3131898355a5eef6..aa8efa99d907c87fc8b9dae2655a4444df8723b0 100644
+--- a/guest/bundle/src/RgfxGLLowering.hpp
++++ b/guest/bundle/src/RgfxGLLowering.hpp
+@@ -163,7 +163,8 @@ struct RgfxGLSignature {
+ /// pointee size, and an output or input node without air.arg_type_name gets the name
+ /// `signature` gives its value (an input's by its parameter index), and an air.arg_name where it
+ /// has none. True where it changed `text`; `text` is unchanged otherwise.
+-bool RgfxGLNormalizeStageText(std::string &text, const RgfxGLSignature &signature);
++bool RgfxGLNormalizeStageText(std::string &text, const RgfxGLSignature &signature,
++                              const std::string &glVertex = {});
+ 
+ /// Puts the function declarations of `text`, a module as LLVM prints it (its lines that start
+ /// "declare "), in the order of their names, each in the place of one of them, and leaves every
+diff --git a/guest/bundle/src/RgfxMetalDevice+Pipelines.mm b/guest/bundle/src/RgfxMetalDevice+Pipelines.mm
+index 0caf9ab79d3ce3c38bee4242f308a0b42914947e..cf988b2c4849656907c8bb5a550aa6874cecd26f 100644
+--- a/guest/bundle/src/RgfxMetalDevice+Pipelines.mm
++++ b/guest/bundle/src/RgfxMetalDevice+Pipelines.mm
+@@ -842,6 +842,9 @@ static State rgfxUnlessRefused(State state, NSError *__autoreleasing *error)
+ 	                                                    serializer:[self serializer]
+ 	                                                         known:[self knownPipelines]
+ 	                                                         error:error];
++#if TARGET_OS_IOS
++	state.rgfxGLDepth = glVertex;
++#endif
+ 	[state rgfxRegisterWithReplyReader:[self replyReader]];
+ 	return rgfxUnlessRefused(state, error);
+ }
+diff --git a/guest/bundle/src/RgfxRenderPipelineState.h b/guest/bundle/src/RgfxRenderPipelineState.h
+index 0b7deea17ce7ab26439328ccc9848fbf17d88d0b..332a783db28733f8afc7e9374c1ba4cd9ee701b5 100644
+--- a/guest/bundle/src/RgfxRenderPipelineState.h
++++ b/guest/bundle/src/RgfxRenderPipelineState.h
+@@ -44,6 +44,7 @@ struct RgfxStageArguments {
+ NS_ASSUME_NONNULL_BEGIN
+ 
+ @interface RgfxRenderPipelineState : RgfxResource <MTLRenderPipelineState>
++@property(nonatomic) BOOL rgfxGLDepth;
+ 
+ /// Creates a render pipeline state from `descriptor`, mapping it into
+ /// RgfxRenderPipelineParams and serialising an RGFX_CMD_RENDER_PIPELINE_CREATE.
