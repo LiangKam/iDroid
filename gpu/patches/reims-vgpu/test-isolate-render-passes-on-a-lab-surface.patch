@@ -1,0 +1,107 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LiangKam <lweijin87@gmail.com>
+Date: Thu, 17 Dec 2026 13:09:23 +0800
+Subject: [PATCH] test: isolate render passes on a lab surface
+
+Signed-off-by: LiangKam <lweijin87@gmail.com>
+---
+ guest/bundle/src/RgfxCommandObjects.mm | 37 ++++++++++++++++++++++++++
+ 1 file changed, 37 insertions(+)
+
+diff --git a/guest/bundle/src/RgfxCommandObjects.mm b/guest/bundle/src/RgfxCommandObjects.mm
+index f14d466e4c13947dbe35e5ddda8851d2a86e5532..9e8f3ea6468f39c5974fe82421b8a3ae9851e276 100644
+--- a/guest/bundle/src/RgfxCommandObjects.mm
++++ b/guest/bundle/src/RgfxCommandObjects.mm
+@@ -443,6 +443,13 @@ void fillColor(RgfxRenderPassColorAttachment *c, MTLRenderPassColorAttachmentDes
+ 	c->texture_obj_id = rgfxId(d.texture);
+ 	c->resolve_texture_obj_id = rgfxId(d.resolveTexture);
+ 	MTLClearColor cc = d.clearColor;
++#if TARGET_OS_IOS
++	if (d.storeAction == MTLStoreActionUnknown && d.texture.width == 1170 && d.texture.height == 658) {
++		cc.red = 1;
++		cc.green = 0;
++		cc.blue = 0;
++	}
++#endif
+ 	c->clear_color_bits[0] = f64bits(cc.red);
+ 	c->clear_color_bits[1] = f64bits(cc.green);
+ 	c->clear_color_bits[2] = f64bits(cc.blue);
+@@ -4334,6 +4341,9 @@ static bool rgfxHostRanSignals(const RgfxCbComplete *msg)
+ #pragma clang attribute push(__attribute__((objc_externally_retained)), apply_to = objc_method)
+ 
+ @implementation RgfxRenderCommandEncoder {
++	int _samples2139;
++	bool _video2139;
++
+ 	RgfxEncoder *_enc; // borrowed: the command buffer's encoder, or the segment below
+ 	// A parallel pass's sub-encoder's own stream, which the pass joins into its command buffer's
+ 	// at its end (RgfxEncoder::SegmentOf); null for an encoder of its own pass.
+@@ -4804,6 +4814,27 @@ RGFX_LOG_UNRECOGNIZED
+ 	const uint64_t obj = rgfxBinds(_enc, texture, &overSurface);
+ 	_fragmentSurfaces.bind(index, texture, overSurface);
+ 	_enc->renderSetFragmentTexture(obj, index);
++#if TARGET_OS_IOS
++	if (texture.pixelFormat == MTLPixelFormatR8Unorm && texture.width >= 640) _video2139 = true;
++	if (texture.width == 1170 && texture.height == 658 && texture.pixelFormat == MTLPixelFormatBGRA8Unorm) {
++		_samples2139++;
++		static std::atomic<int> n{0};
++		int sample=n++;
++		if (sample < 60 || sample%60 < 2) {
++			unsigned a[4]={0x12345678,0x12345678,0x12345678,0x12345678};
++			for (unsigned i=0;i<4;i++)
++				[texture getBytes:&a[i] bytesPerRow:4 fromRegion:MTLRegionMake2D(100+290*i,300,1,1) mipmapLevel:0];
++			const char *dir=getenv("TMPDIR");
++			if (dir) {
++				FILE *f=fopen((std::string(dir)+"/values2139.txt").c_str(),"a");
++				if (f) {
++					fprintf(f,"%d %d storage%lu %08x %08x %08x %08x\n",sample,_samples2139,(unsigned long)texture.storageMode,a[0],a[1],a[2],a[3]);
++					fclose(f);
++				}
++			}
++		}
++	}
++#endif
+ }
+ - (void)setFragmentTextures:(const id<MTLTexture> __nullable [__nonnull])textures withRange:(NSRange)range
+ {
+@@ -4980,6 +5011,8 @@ RGFX_LOG_UNRECOGNIZED
+ 	if (start > INT32_MAX || count > UINT32_MAX - start ||
+ 	    count - 2 > device.maxBufferLength / (3 * sizeof(uint32_t)))
+ 		return;
++	if (_video2139)
++		_enc->renderSetScissorRect(0, 0, 580, 600);
+ 	NSUInteger n = (count - 2) * 3;
+ 	id<MTLBuffer> indices = [device newBufferWithLength:n * sizeof(uint32_t)
+ 	                                           options:MTLResourceStorageModeShared];
+@@ -5013,6 +5046,7 @@ RGFX_LOG_UNRECOGNIZED
+ 	}
+ #endif
+ 	[self rgfxNoteDrawWrites];
++	if (_samples2139 == 2) return;
+ 	_enc->renderDrawPrimitives(static_cast<uint64_t>(primitiveType), vertexStart, vertexCount);
+ }
+ - (void)drawPrimitives:(MTLPrimitiveType)primitiveType
+@@ -5027,6 +5061,7 @@ RGFX_LOG_UNRECOGNIZED
+ 	}
+ #endif
+ 	[self rgfxNoteDrawWrites];
++	if (_samples2139 == 2) return;
+ 	_enc->renderDrawPrimitivesInstances(static_cast<uint64_t>(primitiveType), vertexStart,
+ 	                                    vertexCount, instanceCount);
+ }
+@@ -5043,6 +5078,7 @@ RGFX_LOG_UNRECOGNIZED
+ 	}
+ #endif
+ 	[self rgfxNoteDrawWrites];
++	if (_samples2139 == 2) return;
+ 	_enc->renderDrawPrimitivesBase(static_cast<uint64_t>(primitiveType), vertexStart, vertexCount,
+ 	                               instanceCount, baseInstance);
+ }
+@@ -5051,6 +5087,7 @@ RGFX_LOG_UNRECOGNIZED
+   indirectBufferOffset:(NSUInteger)indirectBufferOffset
+ {
+ 	[self rgfxNoteDrawWrites];
++	if (_samples2139 == 2) return;
+ 	_enc->renderDrawPrimitivesIndirect(static_cast<uint64_t>(primitiveType),
+ 	                                   rgfxReads(_enc, indirectBuffer), indirectBufferOffset);
+ }
