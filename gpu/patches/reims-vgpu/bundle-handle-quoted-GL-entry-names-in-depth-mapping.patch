@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LiangKam <lweijin87@gmail.com>
+Date: Thu, 17 Dec 2026 13:34:22 +0800
+Subject: [PATCH] bundle: handle quoted GL entry names in depth mapping
+
+Signed-off-by: LiangKam <lweijin87@gmail.com>
+---
+ guest/bundle/src/RgfxGLLowering.cpp | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/guest/bundle/src/RgfxGLLowering.cpp b/guest/bundle/src/RgfxGLLowering.cpp
+index 0600dea3d7107afdc606156d73ff70e35a6216e1..f0b54a675a0ab694c8eeb826755f77e21bf26af4 100644
+--- a/guest/bundle/src/RgfxGLLowering.cpp
++++ b/guest/bundle/src/RgfxGLLowering.cpp
+@@ -799,7 +799,8 @@ static bool mapGLDepth(std::vector<std::string> &lines, const std::string &entry
+ 	unsigned serial = 0;
+ 	for (std::string &line : lines) {
+ 		if (line.rfind("define ", 0) == 0)
+-			inside = line.find("@" + entry + "(") != std::string::npos;
++			inside = line.find("@" + entry + "(") != std::string::npos ||
++			         line.find("@\"" + entry + "\"(") != std::string::npos;
+ 		if (line == "}")
+ 			inside = false;
+ 		if (!inside || line.rfind("  ret ", 0) != 0)
+@@ -960,7 +961,7 @@ bool RgfxGLNormalizeStageText(std::string &text, const RgfxGLSignature &signatur
+ 				unsigned id = 0;
+ 				NodeText field;
+ 				if (refOp(outputs.ops[i], id) && node(id, field) && !field.ops.empty() &&
+-				    field.ops.front() == "!\"air.position\"")
++				    std::find(field.ops.begin(), field.ops.end(), "!\"air.position\"") != field.ops.end())
+ 					changed |= mapGLDepth(lines, glVertex, i);
+ 			}
+ 			unsigned n = 0;
