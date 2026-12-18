@@ -17,7 +17,7 @@ Signed-off-by: LiangKam <lweijin87@gmail.com>
  create mode 100644 guest/bundle/src/RgfxGLViewports.hpp
 
 diff --git a/guest/bundle/src/RgfxCommandObjects.mm b/guest/bundle/src/RgfxCommandObjects.mm
-index 06f6582e963ccf51c03693a5ecc431a929305c23..1cc79bb8c4870e19041ad0985d5f3cd73cea2494 100644
+index cd2e20dc04a437eb89e3f72e90e1864ca3a77d63..0ecad282b9c7b943bca847ec1b30bb16a0343d9f 100644
 --- a/guest/bundle/src/RgfxCommandObjects.mm
 +++ b/guest/bundle/src/RgfxCommandObjects.mm
 @@ -56,6 +56,7 @@
@@ -28,7 +28,7 @@ index 06f6582e963ccf51c03693a5ecc431a929305c23..1cc79bb8c4870e19041ad0985d5f3cd7
  #import "RgfxComputePipelineState.h"
  #import "RgfxEvent.h"
  #import "RgfxFence.h"
-@@ -4334,6 +4335,8 @@ static bool rgfxHostRanSignals(const RgfxCbComplete *msg)
+@@ -4344,6 +4345,8 @@ - (void)useInternalResidencySets:(const id<MTLResidencySet> _Nonnull[_Nonnull])r
  #pragma clang attribute push(__attribute__((objc_externally_retained)), apply_to = objc_method)
  
  @implementation RgfxRenderCommandEncoder {
@@ -37,7 +37,7 @@ index 06f6582e963ccf51c03693a5ecc431a929305c23..1cc79bb8c4870e19041ad0985d5f3cd7
  	RgfxEncoder *_enc; // borrowed: the command buffer's encoder, or the segment below
  	// A parallel pass's sub-encoder's own stream, which the pass joins into its command buffer's
  	// at its end (RgfxEncoder::SegmentOf); null for an encoder of its own pass.
-@@ -4509,9 +4512,37 @@ RGFX_LOG_UNRECOGNIZED
+@@ -4519,9 +4522,37 @@ - (void)endEncoding
  
  // --- state -------------------------------------------------------------------
  
@@ -75,8 +75,8 @@ index 06f6582e963ccf51c03693a5ecc431a929305c23..1cc79bb8c4870e19041ad0985d5f3cd7
  		_pipeline = pipelineState;
  		if ([(id)pipelineState isKindOfClass:[RgfxRenderPipelineState class]])
  			_air = [(RgfxRenderPipelineState *)pipelineState rgfxStageArguments];
-@@ -4539,21 +4570,13 @@ RGFX_LOG_UNRECOGNIZED
- }
+@@ -4557,21 +4588,13 @@ - (void)setAlphaTestReferenceValue:(float)value
+ 
  - (void)setViewport:(MTLViewport)viewport
  {
 -	_enc->renderSetViewport(viewport.originX, viewport.originY, viewport.width, viewport.height,
@@ -302,7 +302,7 @@ index 7f2c78327d5a0bb8f0e01daefa9b4c6648858a6d..37e22c22150df7d94bde074fa3fddb47
  #include "RgfxLibraryKey.hpp"
  #include "RgfxMetallibWriter.hpp"
  #include "rgfx_test_ring.hpp" // CHECK, g_checks
-@@ -940,6 +941,67 @@ const char kBufferNormalized[] = R"AIR(!air.fragment = !{!0}
+@@ -940,6 +941,67 @@ void test_reflection_answers_return_data()
  
  void test_stage_metadata_normalized()
  {
